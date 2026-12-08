@@ -1,6 +1,8 @@
 package handlers
 
 import (
+	"fmt"
+
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 	"github.com/wikczerski/whaletui/internal/config"
@@ -40,6 +42,7 @@ func (sh *SearchHandler) Enter() {
 	sh.showSearchInput()
 	sh.searchInput.SetText(term)
 	sh.SetActive(true)
+	sh.updateMatchCount()
 	sh.ShowInput()
 }
 
@@ -73,6 +76,19 @@ func (sh *SearchHandler) ProcessSearch(searchTerm string) {
 	if ui, ok := sh.ui.(interface{ GetCurrentView() any }); ok {
 		if view, ok := ui.GetCurrentView().(interface{ Search(string) }); ok {
 			view.Search(searchTerm)
+			sh.updateMatchCount()
+		}
+	}
+}
+
+func (sh *SearchHandler) updateMatchCount() {
+	if !sh.IsActive() || sh.searchInput == nil {
+		return
+	}
+	if ui, ok := sh.ui.(interface{ GetCurrentView() any }); ok {
+		if view, ok := ui.GetCurrentView().(interface{ SearchCounts() (int, int) }); ok {
+			visible, total := view.SearchCounts()
+			sh.searchInput.SetTitle(fmt.Sprintf(" Filter · %d/%d ", visible, total))
 		}
 	}
 }

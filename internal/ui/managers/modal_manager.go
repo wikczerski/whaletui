@@ -237,6 +237,14 @@ func (mm *ModalManager) closeModal(name string) {
 
 func (mm *ModalManager) closeModalAndRestoreFocus(name string) {
 	mm.closeModal(name)
+	if pages, ok := mm.ui.GetPages().(*tview.Pages); ok {
+		if name, page := pages.GetFrontPage(); page != nil && name != "main" && name != "command" {
+			if app, ok := mm.ui.GetApp().(*tview.Application); ok {
+				app.SetFocus(page)
+				return
+			}
+		}
+	}
 	mm.restoreFocusToMainView()
 }
 

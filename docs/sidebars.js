@@ -9,6 +9,7 @@ const sidebars = {
       label: 'Concepts',
       items: [
         'concepts/containers',
+        'concepts/compose',
         'concepts/images',
         'concepts/networks',
         'concepts/volumes',

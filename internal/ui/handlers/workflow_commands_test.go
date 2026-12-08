@@ -36,6 +36,20 @@ func TestComposeWorkflowSeparatesProjectOptionsAndActionArguments(t *testing.T) 
 	require.True(t, workflow.Confirm)
 }
 
+func TestComposeProjectCommandAndAutocomplete(t *testing.T) {
+	for _, args := range [][]string{nil, {"projects"}, {"ls"}} {
+		workflow, err := ParseWorkflow("compose", args)
+		require.NoError(t, err)
+		require.Equal(t, "compose-projects", workflow.View)
+		require.Equal(t, []string{"compose", "ls", "--all", "--format", "json"}, workflow.Args)
+	}
+	handler := &CommandHandler{}
+	require.Contains(t, handler.getAutocomplete("compose p"), "compose projects")
+	require.Contains(t, handler.getAutocomplete("compose se"), "compose services")
+	_, err := ParseWorkflow("compose", []string{"unknown"})
+	require.ErrorContains(t, err, "unknown Compose action")
+}
+
 func TestSwarmStackWorkflowPreservesComposePathsWithCommas(t *testing.T) {
 	args, err := splitResourceArgs(`stack deploy -c 'C:\Docker Files\one,two.yaml' --compose-file=override.yaml my-stack`)
 	require.NoError(t, err)

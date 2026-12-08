@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"strconv"
 	"strings"
 
 	"github.com/gdamore/tcell/v2"
@@ -55,7 +56,7 @@ func (page *workflowPage) showWorkflowHelp() {
 		func(row int) { page.editCommand(dockerWorkflowHelp[row][1]) }, nil)
 }
 
-func (page *workflowPage) showWorkflowTable(workflow handlers.Workflow, data, declared string) {
+func (page *workflowPage) showWorkflowTable(workflow handlers.Workflow, data, related string) {
 	switch workflow.View {
 	case "contexts":
 		rows := make([][]string, 0)
@@ -66,9 +67,9 @@ func (page *workflowPage) showWorkflowTable(workflow handlers.Workflow, data, de
 			page.open(handlers.Workflow{Title: "Switching Docker context", Context: rows[row][0]})
 		}, nil)
 	case "compose-projects":
-		page.showComposeProjects(data)
+		page.showComposeProjects(data, strings.Fields(related))
 	case "compose-services":
-		page.showComposeServices(workflow, data, strings.Fields(declared))
+		page.showComposeServices(workflow, data, strings.Fields(related))
 	}
 }
 
@@ -78,18 +79,22 @@ type composeProjectRow struct {
 	ConfigFiles string
 }
 
-func (page *workflowPage) showComposeProjects(data string) {
+func (page *workflowPage) showComposeProjects(data string, containerProjects []string) {
 	projects, err := decodeWorkflowRows[composeProjectRow](data)
 	if err != nil {
 		page.finish("Read Compose projects: " + err.Error())
 		return
 	}
+	counts := make(map[string]int, len(projects))
+	for _, name := range containerProjects {
+		counts[name]++
+	}
 	rows := make([][]string, 0, len(projects))
 	for _, project := range projects {
-		rows = append(rows, []string{project.Name, project.Status, project.ConfigFiles})
+		rows = append(rows, []string{project.Name, project.Status, strconv.Itoa(counts[project.Name]), project.ConfigFiles})
 	}
-	page.showTable([]string{"Project", "Status", "Compose files"}, rows,
-		"Enter  Services   u  Up   d  Down   b  Rebuild   s  Scale   l  Logs   Esc  Close",
+	page.showTable([]string{"Project", "Status", "Containers", "Compose files"}, rows,
+		"Enter Services  F5 Refresh  u Up  d Down  b Rebuild  s Scale  l Logs  Esc Close",
 		func(row int) { page.openCompose(projectOptions(projects[row]), "services") },
 		func(row int, key rune) { page.composeKey(projectOptions(projects[row]), "", key) })
 }
@@ -105,6 +110,7 @@ func projectOptions(project composeProjectRow) []string {
 }
 
 type composeServiceRow struct {
+	ID      string
 	Service string
 	Name    string
 	Image   string
@@ -132,7 +138,8 @@ func (page *workflowPage) showComposeServices(workflow handlers.Workflow, data s
 		rows = append(rows, []string{service.Service, service.Name, service.Image, service.State, service.Status})
 	}
 	page.showTable([]string{"Service", "Container", "Image", "State", "Status"}, rows,
-		"Enter  Service logs   l  Project logs   s  Scale service   Esc  Close",
+		"Enter Service logs  l Project logs  s Scale  Backspace Projects  F5 Refresh\n"+
+			"S Start  X Stop  R Restart  D Remove  L Container logs",
 		func(row int) {
 			page.openCompose(workflow.Compose, "logs", "--follow", "--tail", "100", services[row].Service)
 		},
@@ -142,8 +149,35 @@ func (page *workflowPage) showComposeServices(workflow handlers.Workflow, data s
 				page.composeKey(workflow.Compose, "", key)
 			case 's':
 				page.composeKey(workflow.Compose, services[row].Service, key)
+			case 'S', 'X', 'R', 'D', 'L':
+				page.composeContainerKey(services[row], key)
 			}
 		})
+}
+
+func (page *workflowPage) composeContainerKey(row composeServiceRow, key rune) {
+	if row.ID == "" {
+		page.ui.ShowInfo("This service has no container.")
+		return
+	}
+	if key == 'L' {
+		page.open(handlers.Workflow{Title: "Container logs", Args: []string{
+			"container", "logs", "--follow", "--tail", "100", "--", row.ID,
+		}})
+		return
+	}
+	service := page.ui.GetContainerService()
+	if service == nil {
+		page.ui.ShowInfo("Container operations are unavailable.")
+		return
+	}
+	actions := map[rune]rune{'S': 's', 'X': 'S', 'R': 'r', 'D': 'd'}
+	handler := handlers.NewActionHandlers(page.ui)
+	handler.HandleContainerAction(actions[key], row.ID, row.Name, service, func() {
+		if page.ctx.Err() == nil {
+			page.refresh()
+		}
+	})
 }
 
 func (page *workflowPage) composeKey(options []string, service string, key rune) {
@@ -223,7 +257,7 @@ func (page *workflowPage) showTable(headers []string, rows [][]string, footer st
 	}
 	// Keep the output pane available if a table action encounters an error.
 	page.body.RemoveItem(page.output).RemoveItem(page.footer)
-	page.body.AddItem(table, 0, 1, true).AddItem(page.footer, 1, 0, false)
+	page.body.AddItem(table, 0, 1, true).AddItem(page.footer, 1+strings.Count(footer, "\n"), 0, false)
 	page.footer.SetText(footer)
 	table.Select(1, 0)
 	page.ui.app.SetFocus(table)

@@ -117,6 +117,14 @@ With a container running, you can:
 
 ## Common Operations
 
+### Browsing a Compose Project
+
+1. Type `:compose` and press Enter to list projects on the active Docker engine.
+2. Select a project with the arrow keys and press Enter to open its services and containers.
+3. Use Enter for service logs or `L` for the selected container's logs. Use F5 to refresh or Backspace to return to the projects.
+
+See the [Compose guide](concepts/compose.md) for all shortcuts and a runnable example.
+
 ### Starting a Container
 
 1. Press `:` then type `images` to navigate to the **Images** view

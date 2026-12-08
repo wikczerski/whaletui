@@ -15,6 +15,7 @@ WhaleTUI is designed to make Docker container management more accessible and eff
 ## Key Features
 
 - **Container Management**: Start, stop, restart, delete, and manage containers with ease
+- **[Docker Compose](concepts/compose.md)**: Browse projects, manage containers, and follow service logs
 - **Image Management**: Browse, inspect, and manage Docker images
 - **Network Management**: View and manage Docker networks
 - **Volume Management**: Handle Docker volumes and data persistence
