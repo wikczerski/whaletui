@@ -49,6 +49,21 @@ func (ui *UI) showConfirm(text string, callback func(bool)) {
 	}
 }
 
+// ConfirmSwarmNodeRemoval lets an operator explicitly opt into forced removal.
+func (ui *UI) ConfirmSwarmNodeRemoval(message string, remove func(force bool)) {
+	form := tview.NewForm()
+	form.SetBorder(true).SetTitle(" Remove Swarm node ")
+	form.AddTextView("", tview.Escape(message), 0, 5, true, false)
+	force := false
+	form.AddCheckbox("Force removal", false, func(checked bool) { force = checked })
+	closePage := ui.openShortcutPage("swarm_node_removal", form)
+	form.AddButton("Cancel", closePage).SetCancelFunc(closePage)
+	form.AddButton("Remove", func() {
+		closePage()
+		remove(force)
+	})
+}
+
 // showDetails shows a details view in the main view container
 func (ui *UI) showDetails(detailsView tview.Primitive) {
 	ui.cancelCurrentTableReads()

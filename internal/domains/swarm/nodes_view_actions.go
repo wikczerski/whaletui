@@ -45,9 +45,13 @@ func (v *NodesView) handleUpdateAvailabilityAction(ctx context.Context, selected
 // handleRemove confirms removal of the node selected when the action began.
 func (v *NodesView) handleRemove(node *shared.SwarmNode) {
 	message := v.buildRemoveNodeConfirmationMessage(node)
+	if dashboard, ok := v.GetUI().(interface{ ConfirmSwarmNodeRemoval(string, func(bool)) }); ok {
+		dashboard.ConfirmSwarmNodeRemoval(message, func(force bool) { v.performNodeRemoval(node, force) })
+		return
+	}
 	v.GetUI().ShowConfirm(message, func(confirmed bool) {
 		if confirmed {
-			v.performNodeRemoval(node)
+			v.performNodeRemoval(node, false)
 		}
 	})
 }
@@ -55,17 +59,8 @@ func (v *NodesView) handleRemove(node *shared.SwarmNode) {
 // buildRemoveNodeConfirmationMessage builds the confirmation message for node removal
 func (v *NodesView) buildRemoveNodeConfirmationMessage(selectedNode *shared.SwarmNode) string {
 	return fmt.Sprintf(
-		"⚠️  Remove Node Confirmation\n\n"+
-			"Node: %s\n"+
-			"ID: %s\n"+
-			"Role: %s\n"+
-			"Status: %s\n\n"+
-			"This action will:\n"+
-			"• Force removal of the node\n"+
-			"• Stop all tasks running on this node\n"+
-			"• Cannot be undone\n\n"+
-			"⚠️  Warning: Removing a manager node may affect swarm stability\n\n"+
-			"Are you sure you want to continue?",
+		"Remove %s (%s) from the swarm?\nRole: %s, status: %s.\n\n"+
+			"Remove a worker after it leaves the swarm. Demote a manager before removing it to protect quorum.",
 		selectedNode.Hostname,
 		shared.TruncName(selectedNode.ID, 12),
 		selectedNode.Role,
@@ -74,7 +69,7 @@ func (v *NodesView) buildRemoveNodeConfirmationMessage(selectedNode *shared.Swar
 }
 
 // performNodeRemoval performs the actual node removal operation
-func (v *NodesView) performNodeRemoval(selectedNode *shared.SwarmNode) {
+func (v *NodesView) performNodeRemoval(selectedNode *shared.SwarmNode, force bool) {
 	// Get the node service to access removal functionality
 	nodeService := v.GetUI().GetSwarmNodeService()
 	if nodeService == nil {
@@ -84,9 +79,8 @@ func (v *NodesView) performNodeRemoval(selectedNode *shared.SwarmNode) {
 
 	// Cast to the correct type
 	if swarmNodeService, ok := nodeService.(*NodeService); ok {
-		// Remove the node (force removal)
 		v.mutation.run(v.GetUI(), func(ctx context.Context) error {
-			return swarmNodeService.RemoveNode(ctx, selectedNode.ID, true)
+			return swarmNodeService.RemoveNode(ctx, selectedNode.ID, force)
 		}, func(err error) {
 			if err != nil {
 				v.handleNodeRemovalError(selectedNode, err)

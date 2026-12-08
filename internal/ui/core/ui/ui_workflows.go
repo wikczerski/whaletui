@@ -32,6 +32,8 @@ type workflowPage struct {
 	output    *tview.TextView
 	footer    *tview.TextView
 	follow    bool
+	refresh   func()
+	back      func()
 	closePage func()
 }
 
@@ -77,6 +79,13 @@ func (ui *UI) startWorkflow(workflow handlers.Workflow) {
 		page.finish("Docker workflows are unavailable.")
 		return
 	}
+	switch workflow.View {
+	case "compose-projects", "compose-services":
+		page.refresh = func() { page.open(workflow) }
+		if workflow.View == "compose-services" {
+			page.back = func() { page.openCompose(nil, "projects") }
+		}
+	}
 	go page.run(workflow, service)
 }
 
@@ -99,6 +108,16 @@ func (ui *UI) newWorkflowPage(title string) *workflowPage {
 		case tcell.KeyEscape, tcell.KeyCtrlC:
 			page.close()
 			return nil
+		case tcell.KeyF5:
+			if page.refresh != nil {
+				page.refresh()
+				return nil
+			}
+		case tcell.KeyBackspace, tcell.KeyBackspace2:
+			if page.back != nil {
+				page.back()
+				return nil
+			}
 		case tcell.KeyUp, tcell.KeyPgUp, tcell.KeyHome:
 			page.follow = false
 		case tcell.KeyEnd:
@@ -123,11 +142,18 @@ func (page *workflowPage) finish(message string) {
 		page.ui.app.SetFocus(page.output)
 	}
 	page.output.SetText(cleanWorkflowOutput(message)).ScrollToBeginning()
-	page.footer.SetText("Esc  Close")
+	footer := "Esc  Close"
+	if page.refresh != nil {
+		footer = "F5  Refresh   " + footer
+	}
+	if page.back != nil {
+		footer = "Backspace  Projects   " + footer
+	}
+	page.footer.SetText(footer)
 }
 
 func (page *workflowPage) run(workflow handlers.Workflow, service dashboardWorkflowService) {
-	var output, diagnostics, declaredServices workflowOutput
+	var output, diagnostics, related workflowOutput
 	done := make(chan error, 1)
 	go func() {
 		switch {
@@ -135,14 +161,23 @@ func (page *workflowPage) run(workflow handlers.Workflow, service dashboardWorkf
 			done <- service.ListContexts(page.ctx, &output)
 		case workflow.VolumeAction != "":
 			done <- service.RunVolumeWorkflow(page.ctx, workflow.VolumeAction, workflow.Volume, workflow.File, &output)
+		case workflow.View == "compose-projects":
+			err := service.RunWorkflow(page.ctx, workflow.Args, nil, &output, &diagnostics)
+			if err == nil {
+				err = service.RunWorkflow(page.ctx, []string{
+					"container", "ls", "--all", "--filter", "label=com.docker.compose.project",
+					"--format", `{{.Label "com.docker.compose.project"}}`,
+				}, nil, &related, &diagnostics)
+			}
+			done <- err
 		case workflow.View == "compose-services":
 			err := service.RunWorkflow(page.ctx, workflow.Args, nil, &output, &diagnostics)
 			if err == nil {
 				command := append([]string{"compose"}, workflow.Compose...)
 				command = append(command, "config", "--services")
 				// Listing existing containers still works when the Compose file is unavailable.
-				if err := service.RunWorkflow(page.ctx, command, nil, &declaredServices, io.Discard); err != nil {
-					declaredServices = workflowOutput{}
+				if err := service.RunWorkflow(page.ctx, command, nil, &related, io.Discard); err != nil {
+					related = workflowOutput{}
 				}
 			}
 			done <- err
@@ -179,11 +214,11 @@ func (page *workflowPage) run(workflow handlers.Workflow, service dashboardWorkf
 				page.updateOutput(value, truncated, true)
 				return
 			}
-			if err == nil && truncated {
+			extra, _, extraTruncated := related.snapshot()
+			if err == nil && (truncated || extraTruncated) {
 				err = errors.New("Docker returned more rows than can be displayed")
 			}
 			detail, _, _ := diagnostics.snapshot()
-			declared, _, _ := declaredServices.snapshot()
 			page.ui.QueueReadResult(func() {
 				if page.ctx.Err() != nil {
 					return
@@ -192,7 +227,7 @@ func (page *workflowPage) run(workflow handlers.Workflow, service dashboardWorkf
 					page.finish(strings.TrimSpace(value + "\n" + detail + "\n" + err.Error()))
 					return
 				}
-				page.showWorkflowTable(workflow, value, declared)
+				page.showWorkflowTable(workflow, value, extra)
 			})
 			return
 		}

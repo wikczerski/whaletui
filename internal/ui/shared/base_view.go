@@ -370,6 +370,21 @@ func (bv *BaseView[T]) setupTableHeaders() {
 	} else {
 		builders.NewTableBuilder().SetupHeaders(bv.table, bv.headers)
 	}
+	column, descending := bv.SortOrder()
+	if column < 0 {
+		return
+	}
+	for visibleIndex, option := range bv.SortColumns() {
+		if option.Index == column {
+			indicator := " ↑"
+			if descending {
+				indicator = " ↓"
+			}
+			cell := bv.table.GetCell(0, visibleIndex)
+			cell.SetText(option.Label + indicator)
+			break
+		}
+	}
 }
 
 // populateTableRows populates the table with formatted row data
@@ -504,6 +519,11 @@ func (bv *BaseView[T]) IsSearchActive() bool {
 // GetSearchTerm returns the current search term
 func (bv *BaseView[T]) GetSearchTerm() string {
 	return bv.searchTerm
+}
+
+// SearchCounts returns the number of visible and available rows.
+func (bv *BaseView[T]) SearchCounts() (visible, total int) {
+	return len(bv.items), len(bv.originalItems)
 }
 
 // filterItems filters items based on the search term

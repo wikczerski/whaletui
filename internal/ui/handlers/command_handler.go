@@ -99,7 +99,7 @@ func (ch *CommandHandler) setupBasicStyling(themeManager *config.ThemeManager) {
 // setupAdvancedStyling sets up the advanced styling for the command input
 func (ch *CommandHandler) setupAdvancedStyling(themeManager *config.ThemeManager) {
 	ch.commandInput.SetTitle(" Command Mode ")
-	placeholder := "Type a view name or docker for workflows"
+	placeholder := "Type a view name, compose for projects, or docker for workflows"
 	ch.commandInput.SetPlaceholder(placeholder)
 	ch.commandInput.SetTitleColor(themeManager.GetCommandModeTitleColor())
 	ch.commandInput.SetBackgroundColor(themeManager.GetCommandModeBackgroundColor())
@@ -368,6 +368,13 @@ func (ch *CommandHandler) getAutocomplete(currentText string) []string {
 		"quit", "q", "exit", "reload", "r",
 		"create", "create container", "create volume", "create network", "pull",
 		"docker", "container", "compose", "swarm", "network", "volume", "image", "engine", "context",
+	}
+
+	if strings.HasPrefix(strings.ToLower(currentText), "compose ") {
+		suggestions = []string{
+			"compose projects", "compose services", "compose up", "compose down",
+			"compose rebuild", "compose scale", "compose logs",
+		}
 	}
 
 	var matches []string

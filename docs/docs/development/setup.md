@@ -273,6 +273,13 @@ This creates:
 - Sample containers and services
 - Perfect for testing all WhaleTUI features
 
+### Testing Compose workflows
+
+Run `docker compose version` and `docker info` first. Use the local test project in the
+[Compose guide](../concepts/compose.md#try-it-with-a-local-project). Start and stop one
+container, refresh the project and service lists, and check that Backspace returns
+to the list. Clean up the test project with the guide's final command.
+
 ### Mock Generation
 
 ```bash

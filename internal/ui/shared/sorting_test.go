@@ -25,9 +25,14 @@ func TestSortRetainsSelectionAndFilterAcrossRefresh(t *testing.T) {
 	view.SortBy(1, false)
 	require.Equal(t, []resource{c, a, b}, view.GetItems())
 	require.Equal(t, &a, view.GetSelectedItem())
+	require.Equal(t, "Size ↑", view.GetTable().GetCell(0, 1).Text)
 
-	view.Search("match")
+	view.Search("MATCH")
+	visible, total := view.SearchCounts()
+	require.Equal(t, 2, visible)
+	require.Equal(t, 3, total)
 	view.SortBy(2, true)
+	require.Equal(t, "Created ↓", view.GetTable().GetCell(0, 2).Text)
 	require.Equal(t, []resource{b, a}, view.GetItems())
 	d := resource{"match-d", "1 GB", time.Unix(15, 0)}
 	view.applyList([]resource{d, a, c, b}, nil)
@@ -36,4 +41,5 @@ func TestSortRetainsSelectionAndFilterAcrossRefresh(t *testing.T) {
 
 	view.SortBy(-1, false)
 	require.Equal(t, []resource{d, a, b}, view.GetItems())
+	require.Equal(t, "Created", view.GetTable().GetCell(0, 2).Text)
 }
