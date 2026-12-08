@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/docker/docker/api/types/swarm"
 	"github.com/stretchr/testify/assert"
 	mocksShared "github.com/wikczerski/whaletui/internal/mocks/shared"
 	"github.com/wikczerski/whaletui/internal/shared"
@@ -377,4 +378,16 @@ func TestServiceService_GetActionsString_ContainsLogs(t *testing.T) {
 	actionsString := mockService.GetActionsString()
 
 	assert.Contains(t, actionsString, "Logs")
+}
+
+func TestServiceSummaryForReplicatedTask(t *testing.T) {
+	service := swarm.Service{
+		ID:            "test-id",
+		ServiceStatus: &swarm.ServiceStatus{RunningTasks: 2, DesiredTasks: 3},
+	}
+	service.Spec.Mode.Replicated = &swarm.ReplicatedService{}
+	summary := (&ServiceService{}).convertToSharedService(service)
+	assert.Equal(t, "replicated", summary.Mode)
+	assert.Equal(t, "2/3", summary.Replicas)
+	assert.Empty(t, summary.Image)
 }

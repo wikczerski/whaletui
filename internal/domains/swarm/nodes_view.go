@@ -18,6 +18,7 @@ type NodesView struct {
 	modalManager  interfaces.ModalManagerInterface
 	headerManager interfaces.HeaderManagerInterface
 	log           *slog.Logger
+	mutation      mutation
 }
 
 // NewNodesView creates a new swarm nodes view
@@ -64,6 +65,7 @@ func (v *NodesView) setupBasicCallbacks() {
 // setupActionCallbacks sets up the action-related callbacks
 func (v *NodesView) setupActionCallbacks() {
 	v.HandleKeyPress = func(key rune, n shared.SwarmNode) { v.handleAction(key, &n) }
+	v.ShowDetailsCallback = func(n shared.SwarmNode) { v.InspectItem(n, v.nodeService.InspectNode) }
 	v.GetActions = v.getActions
 }
 

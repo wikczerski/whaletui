@@ -51,6 +51,7 @@ func (ui *UI) showConfirm(text string, callback func(bool)) {
 
 // showDetails shows a details view in the main view container
 func (ui *UI) showDetails(detailsView tview.Primitive) {
+	ui.cancelCurrentTableReads()
 	ui.viewContainer.Clear()
 	ui.viewContainer.AddItem(detailsView, 0, 1, true)
 
@@ -67,8 +68,6 @@ func (ui *UI) hasValidPages() bool {
 
 // hasModalPages checks if any modal pages are currently shown
 func (ui *UI) hasModalPages() bool {
-	return ui.pages.HasPage("help_modal") ||
-		ui.pages.HasPage("error_modal") ||
-		ui.pages.HasPage("confirm_modal") ||
-		ui.pages.HasPage("exec_output_modal")
+	name, _ := ui.pages.GetFrontPage()
+	return name != "" && name != "main" && name != "command"
 }

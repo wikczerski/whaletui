@@ -2,6 +2,7 @@
 package dockerssh
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/knownhosts"
 	"golang.org/x/term"
 )
 
@@ -31,7 +33,7 @@ func NewSSHClient(host, port, user string, log *slog.Logger) *SSHClient {
 		host:   host,
 		port:   port,
 		user:   user,
-		config: createSSHConfig(user, log, "", ""),
+		config: createSSHConfig(user, log, "", "", true),
 		log:    log,
 	}
 }
@@ -45,7 +47,7 @@ func NewSSHClientWithAuth(
 		host:     host,
 		port:     port,
 		user:     user,
-		config:   createSSHConfig(user, log, keyPath, password),
+		config:   createSSHConfig(user, log, keyPath, password, true),
 		log:      log,
 		keyPath:  keyPath,
 		password: password,
@@ -57,11 +59,12 @@ func createSSHConfig(
 	username string,
 	log *slog.Logger,
 	keyPath, password string,
+	allowPrompt bool,
 ) *ssh.ClientConfig {
 	config := &ssh.ClientConfig{
 		User:            username,
 		Auth:            []ssh.AuthMethod{},
-		HostKeyCallback: ssh.InsecureIgnoreHostKey(), //nolint:gosec // Acceptable for development/testing
+		HostKeyCallback: verifyHostKey,
 		Timeout:         30 * time.Second,
 	}
 
@@ -74,7 +77,7 @@ func createSSHConfig(
 	if password != "" {
 		config.Auth = append(config.Auth, ssh.Password(password))
 		log.Info("Added password authentication")
-	} else {
+	} else if allowPrompt {
 		// Add interactive password callback as fallback
 		config.Auth = append(config.Auth, ssh.PasswordCallback(func() (string, error) {
 			return promptForSSHPassword()
@@ -141,196 +144,88 @@ func trySSHKeyAuth(config *ssh.ClientConfig, log *slog.Logger, keyPath string) e
 	return nil
 }
 
-// ConnectWithFallback establishes an SSH connection using SSH tunneling only
-// Only SSH tunnel method is supported - all fallback methods are disabled
-func (s *SSHClient) ConnectWithFallback(remotePort int) (*SSHConnection, error) {
-	if err := s.validateHostname(); err != nil {
-		return nil, fmt.Errorf("hostname validation failed: %w", err)
-	}
-
-	client, err := s.establishSSHConnection()
+// verifyHostKey checks the server against the user’s OpenSSH known_hosts file.
+func verifyHostKey(hostname string, remote net.Addr, key ssh.PublicKey) error {
+	home, err := os.UserHomeDir()
 	if err != nil {
-		return nil, err
+		return err
 	}
-
-	// Try SSH tunnel only
-	connection, err := s.trySSHTunnel(client, remotePort)
-	if err == nil {
-		s.log.Info("✅ Successfully established SSH tunnel connection")
-		s.log.Info("🔗 Connection Method: SSH Tunnel (local TCP port on remote machine)")
-		return connection, nil
-	}
-	s.log.Warn("SSH tunnel failed", "error", err)
-
-	// Clean up any local TCP ports that might have been created for SSH tunnel
-	s.cleanupLocalTCPPorts(client)
-
-	// SSH tunnel connection failed
-	return nil, fmt.Errorf("SSH tunnel connection failed: %w", err)
-}
-
-// trySSHTunnel attempts to establish SSH tunnel connection
-func (s *SSHClient) trySSHTunnel(client *ssh.Client, remotePort int) (*SSHConnection, error) {
-	s.log.Info("Attempting SSH tunnel connection")
-
-	// Create SSH tunnel client
-	tunnelClient := NewSSHTunnelClient(client, s.log)
-
-	// Check if Docker socket is accessible
-	if err := s.checkDockerSocketAccess(client); err != nil {
-		return nil, fmt.Errorf("docker socket not accessible for SSH tunnel: %w", err)
-	}
-
-	// Find an available local port
-	localPort, err := findAvailablePort()
+	path := filepath.Join(home, ".ssh", "known_hosts")
+	verify, err := knownhosts.New(path)
 	if err != nil {
-		return nil, fmt.Errorf("failed to find available local port: %w", err)
+		return fmt.Errorf("load SSH host keys from %s: %w", path, err)
 	}
-
-	// Set up and test SSH tunnel
-	if err := s.setupAndTestTunnel(tunnelClient, localPort); err != nil {
-		return nil, err
+	if err := verify(hostname, remote, key); err != nil {
+		return fmt.Errorf("verify SSH host %s using %s: %w", hostname, path, err)
 	}
-
-	// Create and return the SSH connection
-	return s.createSSHConnection(client, localPort, remotePort, tunnelClient), nil
-}
-
-// setupAndTestTunnel sets up and tests the SSH tunnel
-func (s *SSHClient) setupAndTestTunnel(tunnelClient *SSHTunnelClient, localPort int) error {
-	// Set up SSH tunnel
-	if err := tunnelClient.SetupSSHTunnel(localPort); err != nil {
-		return fmt.Errorf("failed to setup SSH tunnel: %w", err)
-	}
-
-	// Test the SSH tunnel
-	if err := tunnelClient.TestSSHTunnel(localPort); err != nil {
-		// Clean up the tunnel client
-		if err := tunnelClient.Close(); err != nil {
-			s.log.Warn("Failed to close tunnel client", "error", err)
-		}
-		return fmt.Errorf("SSH tunnel test failed: %w", err)
-	}
-
 	return nil
 }
 
-// createSSHConnection creates the SSH connection struct
-func (s *SSHClient) createSSHConnection(
-	client *ssh.Client,
-	localPort, remotePort int,
-	tunnelClient *SSHTunnelClient,
-) *SSHConnection {
-	return &SSHConnection{
-		client:         client,
-		localPort:      localPort,
-		remoteHost:     s.host,
-		remotePort:     remotePort,
-		log:            s.log,
-		connectionType: "SSH Tunnel",
-		tunnelClient:   tunnelClient,
-	}
+// Connect establishes an authenticated SSH connection for Docker socket forwarding.
+func (s *SSHClient) Connect() (*SSHConnection, error) {
+	return s.connect(func(address string, config *ssh.ClientConfig) (*ssh.Client, error) {
+		return ssh.Dial("tcp", address, config)
+	})
 }
 
-// checkDockerSocketAccess checks if the Docker socket is accessible via SSH
-func (s *SSHClient) checkDockerSocketAccess(client *ssh.Client) error {
-	session, err := client.NewSession()
-	if err != nil {
-		return fmt.Errorf("failed to create session for Docker socket check: %w", err)
+// ConnectWithKey opens a cancellable SSH connection without reading the terminal.
+func ConnectWithKey(ctx context.Context, host, port, user, keyPath string, log *slog.Logger) (*SSHConnection, error) {
+	s := &SSHClient{host: host, port: port, config: createSSHConfig(user, log, keyPath, "", false)}
+	if len(s.config.Auth) == 0 {
+		return nil, errors.New("no usable SSH private key for the Swarm node")
 	}
-	defer func() {
-		if err := session.Close(); err != nil {
-			s.log.Warn("Failed to close Docker socket check session", "error", err)
+	return s.connect(func(address string, config *ssh.ClientConfig) (*ssh.Client, error) {
+		ctx, cancel := context.WithTimeout(ctx, config.Timeout)
+		defer cancel()
+		dialer := net.Dialer{Timeout: config.Timeout}
+		conn, err := dialer.DialContext(ctx, "tcp", address)
+		if err != nil {
+			return nil, err
 		}
-	}()
-
-	// Check if the Docker socket exists and is accessible
-	cmd := "test -S /var/run/docker.sock && echo 'Docker socket accessible' || echo 'Docker socket not accessible'"
-	output, err := session.Output(cmd)
-	if err != nil {
-		return fmt.Errorf("failed to check Docker socket access: %w", err)
-	}
-
-	outputStr := string(output)
-	if outputStr == "Docker socket not accessible\n" {
-		return errors.New("docker socket is not accessible on remote host")
-	}
-
-	s.log.Info("Docker socket access verified", "output", outputStr)
-	return nil
-}
-
-// cleanupLocalTCPPorts cleans up any local TCP ports that might have been created for SSH tunnel
-func (s *SSHClient) cleanupLocalTCPPorts(client *ssh.Client) {
-	s.log.Info("Cleaning up any local TCP ports created for SSH tunnel")
-
-	session, err := client.NewSession()
-	if err != nil {
-		s.log.Warn("Failed to create cleanup session", "error", err)
-		return
-	}
-	defer func() {
-		if err := session.Close(); err != nil {
-			s.log.Warn("Failed to close cleanup session", "error", err)
+		stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+		clientConn, channels, requests, err := ssh.NewClientConn(conn, address, config)
+		if !stop() {
+			_ = conn.Close()
+			return nil, ctx.Err()
 		}
-	}()
-
-	// Kill any processes listening on common Docker ports
-	ports := []int{2375, 2376, 2377, 2378, 2379}
-	for _, port := range ports {
-		cmd := fmt.Sprintf(
-			"lsof -ti:%d | xargs kill -9 2>/dev/null || fuser -k %d/tcp 2>/dev/null || true",
-			port, port)
-		if err := session.Run(cmd); err != nil {
-			s.log.Debug("Failed to cleanup port", "port", port, "error", err)
+		if err != nil {
+			_ = conn.Close()
+			return nil, err
 		}
-	}
-
-	s.log.Info("Local TCP port cleanup completed")
+		return ssh.NewClient(clientConn, channels, requests), nil
+	})
 }
 
-// establishSSHConnection establishes the initial SSH connection
-func (s *SSHClient) establishSSHConnection() (*ssh.Client, error) {
-	client, err := ssh.Dial("tcp", net.JoinHostPort(s.host, s.port), s.config)
-	if err != nil {
-		return nil, fmt.Errorf("failed to connect to SSH server %s:%s: %w", s.host, s.port, err)
-	}
-	return client, nil
-}
-
-// validateHostname validates the hostname
-func (s *SSHClient) validateHostname() error {
+func (s *SSHClient) connect(dial func(string, *ssh.ClientConfig) (*ssh.Client, error)) (*SSHConnection, error) {
 	if s.host == "" {
-		return errors.New("hostname cannot be empty")
+		return nil, errors.New("hostname cannot be empty")
 	}
-	return nil
+	addr := net.JoinHostPort(s.host, s.port)
+	client, err := dial(addr, s.config)
+	var mismatch *knownhosts.KeyError
+	if errors.As(err, &mismatch) && len(mismatch.Want) > 0 {
+		// The server may offer several key types while known_hosts records only one.
+		// Keep verifying the key and restrict the retry to recorded algorithms.
+		config := *s.config
+		config.HostKeyAlgorithms = knownHostAlgorithms(mismatch.Want)
+		client, err = dial(addr, &config)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to connect to SSH server %s: %w", addr, err)
+	}
+	return &SSHConnection{client: client}, nil
 }
 
-// findAvailablePort finds an available local port
-func findAvailablePort() (int, error) {
-	// Try to find an available port in the range 2376-2390
-	for port := 2376; port <= 2390; port++ {
-		listener, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
-		if err == nil {
-			_ = listener.Close() // Ignore close error
-			return port, nil
+func knownHostAlgorithms(keys []knownhosts.KnownKey) []string {
+	algorithms := make([]string, 0, len(keys))
+	for _, key := range keys {
+		if key.Key.Type() == ssh.KeyAlgoRSA {
+			algorithms = append(algorithms, ssh.KeyAlgoRSASHA512, ssh.KeyAlgoRSASHA256)
+		} else {
+			algorithms = append(algorithms, key.Key.Type())
 		}
 	}
-
-	// Fallback to system-assigned port if range is full
-	listener, err := net.Listen("tcp", ":0") //nolint:gosec // Safe for finding available ports
-	if err != nil {
-		return 0, err
-	}
-	defer func() {
-		_ = listener.Close() // Ignore close error
-	}()
-
-	addr, ok := listener.Addr().(*net.TCPAddr)
-	if !ok {
-		return 0, errors.New("failed to get TCP address")
-	}
-	return addr.Port, nil
+	return algorithms
 }
 
 // promptForSSHPassword securely prompts the user for a password

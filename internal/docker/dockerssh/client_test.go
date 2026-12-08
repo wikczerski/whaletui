@@ -27,10 +27,3 @@ func TestSSHClient_NewSSHClient_InvalidHost(t *testing.T) {
 	require.NotNil(t, client)
 	// The client is created but validation happens during connection
 }
-
-// Removed tests for methods that no longer exist
-
-func TestSSHClient_CheckDockerSocketAccess(t *testing.T) {
-	client := &SSHClient{}
-	assert.NotNil(t, client.checkDockerSocketAccess)
-}

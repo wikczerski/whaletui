@@ -1,7 +1,11 @@
 package ui
 
 import (
+	"context"
 	"log/slog"
+	"sync/atomic"
+
+	"github.com/gdamore/tcell/v2"
 
 	"github.com/rivo/tview"
 	"github.com/wikczerski/whaletui/internal/config"
@@ -21,38 +25,45 @@ import (
 
 // UI represents the main UI
 type UI struct {
-	services          interfaces.ServiceFactoryInterface
-	modalManager      interfaces.ModalManagerInterface
-	headerManager     interfaces.HeaderManagerInterface
-	swarmNodesView    *swarm.NodesView
-	shellView         *shell.View
-	statusBar         *tview.TextView
-	log               *slog.Logger
-	shutdownChan      chan struct{}
-	searchInput       *tview.InputField
-	commandInput      *tview.InputField
-	currentActions    map[rune]string
-	themeManager      *config.ThemeManager
-	viewRegistry      *core.ViewRegistry
-	mainFlex          *tview.Flex
-	commandHandler    *handlers.CommandHandler
-	searchHandler     *handlers.SearchHandler
-	pages             *tview.Pages
-	viewContainer     *tview.Flex
-	volumesView       *volume.VolumesView
-	containersView    *container.ContainersView
-	networksView      *network.NetworksView
-	logsView          *logs.View
-	imagesView        *image.ImagesView
-	swarmServicesView *swarm.ServicesView
-	app               *tview.Application
-	componentBuilder  *builders.ComponentBuilder
-	viewBuilder       *builders.ViewBuilder
-	tableBuilder      *builders.TableBuilder
-	headerSection     *tview.Flex
-	isRefreshing      bool
-	inLogsMode        bool
-	inDetailsMode     bool
+	switchDockerContext func(context.Context, string, func(error))
+	services            interfaces.ServiceFactoryInterface
+	modalManager        interfaces.ModalManagerInterface
+	headerManager       interfaces.HeaderManagerInterface
+	swarmNodesView      *swarm.NodesView
+	shellView           *shell.View
+	statsView           *container.StatsView
+	statusBar           *tview.TextView
+	log                 *slog.Logger
+	shutdownChan        chan struct{}
+	searchInput         *tview.InputField
+	commandInput        *tview.InputField
+	currentActions      map[rune]string
+	themeManager        *config.ThemeManager
+	viewRegistry        *core.ViewRegistry
+	mainFlex            *tview.Flex
+	commandHandler      *handlers.CommandHandler
+	searchHandler       *handlers.SearchHandler
+	pages               *tview.Pages
+	viewContainer       *tview.Flex
+	volumesView         *volume.VolumesView
+	containersView      *container.ContainersView
+	networksView        *network.NetworksView
+	logsView            *logs.View
+	imagesView          *image.ImagesView
+	swarmServicesView   *swarm.ServicesView
+	swarmTasksView      *swarm.TasksView
+	app                 *tview.Application
+	componentBuilder    *builders.ComponentBuilder
+	viewBuilder         *builders.ViewBuilder
+	tableBuilder        *builders.TableBuilder
+	headerSection       *tview.Flex
+	refreshEvent        *tcell.EventKey
+	stopEvent           *tcell.EventKey
+	reads               *readDispatcher
+	refreshPending      atomic.Bool
+	isRefreshing        bool
+	inLogsMode          bool
+	inDetailsMode       bool
 }
 
 // New creates a new UI
@@ -68,6 +79,9 @@ func New(
 	ui := &UI{
 		services:       serviceFactory,
 		app:            tview.NewApplication(),
+		refreshEvent:   tcell.NewEventKey(tcell.KeyNUL, 0, tcell.ModNone),
+		stopEvent:      tcell.NewEventKey(tcell.KeyNUL, 0, tcell.ModNone),
+		reads:          newReadDispatcher(),
 		pages:          tview.NewPages(),
 		log:            logger.GetLogger(),
 		shutdownChan:   make(chan struct{}, 1), // Buffer channel to prevent deadlock

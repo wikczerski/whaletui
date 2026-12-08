@@ -16,6 +16,7 @@ const (
 	ViewNetworks      = "networks"
 	ViewLogs          = "logs"
 	ViewSwarmServices = "swarmServices"
+	ViewSwarmTasks    = "swarmTasks"
 	ViewSwarmNodes    = "swarmNodes"
 	ViewDockerInfo    = "dockerInfo"
 )

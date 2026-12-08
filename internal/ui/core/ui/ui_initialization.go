@@ -13,6 +13,9 @@ import (
 
 // initializeManagers initializes all the UI managers and builders
 func (ui *UI) initializeManagers(themePath string) error {
+	if themePath == "default" {
+		themePath = ""
+	}
 	ui.themeManager = config.NewThemeManager(themePath)
 
 	ui.componentBuilder = builders.NewComponentBuilderWithTheme(ui.themeManager)

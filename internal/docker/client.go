@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/docker/docker/api/types"
+	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/client"
 	"github.com/wikczerski/whaletui/internal/config"
 	"github.com/wikczerski/whaletui/internal/docker/dockerssh"
@@ -30,11 +31,13 @@ type (
 
 // Client represents a Docker client wrapper
 type Client struct {
-	cli     *client.Client
-	cfg     *config.Config
-	log     *slog.Logger
-	sshConn *dockerssh.SSHConnection
-	sshCtx  *dockerssh.SSHContext
+	cli         *client.Client
+	cfg         *config.Config
+	log         *slog.Logger
+	sshConn     *dockerssh.SSHConnection
+	sshCtx      *dockerssh.SSHContext
+	workers     swarmWorkerPool
+	contextName string
 
 	// Services for domain-specific operations
 	Container *services.ContainerService
@@ -70,23 +73,14 @@ func createSSHDockerClient(cfg *config.Config, log *slog.Logger) (*Client, error
 		return nil, fmt.Errorf("failed to extract host from SSH URL: %w", err)
 	}
 
-	// Use authentication options if provided
-	if cfg.SSHKeyPath != "" || cfg.SSHPassword != "" {
-		sshConn, err := createSSHConnectionWithAuth(host, cfg.SSHKeyPath, cfg.SSHPassword, log)
-		if err != nil {
-			return nil, err
-		}
-
-		return tryCreateDockerClient(cfg, log, host, sshConn)
-	}
-
-	// Use SSH tunneling for remote connections
-	log.Info("Using SSH tunneling for remote connection")
 	return trySSHConnection(cfg, log, host)
 }
 
 // GetConnectionMethod returns the connection method used for this Docker client
 func (c *Client) GetConnectionMethod() string {
+	if c.contextName != "" {
+		return "Context " + c.contextName
+	}
 	if c.sshConn != nil {
 		return c.sshConn.GetConnectionMethod()
 	}
@@ -102,6 +96,9 @@ func (c *Client) Close() error {
 
 	c.log.Info("Docker client closing, starting cleanup")
 
+	if err := c.workers.close(); err != nil {
+		errors = append(errors, fmt.Sprintf("Swarm worker cleanup: %v", err))
+	}
 	c.closeDockerClient(&errors)
 	c.closeSSHConnection(&errors)
 	c.closeSSHContext(&errors)
@@ -179,9 +176,9 @@ func (c *Client) ListContainers(ctx context.Context, all bool) ([]Container, err
 }
 
 // GetContainerStats gets container stats
-func (c *Client) GetContainerStats(ctx context.Context, id string) (map[string]any, error) {
+func (c *Client) GetContainerStats(ctx context.Context, id string) (container.StatsResponse, error) {
 	if c.Container == nil {
-		return nil, fmt.Errorf("container service not initialized")
+		return container.StatsResponse{}, fmt.Errorf("container service not initialized")
 	}
 	return c.Container.GetContainerStats(ctx, id)
 }

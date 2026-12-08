@@ -81,11 +81,13 @@ func (p *ServicesPresenter) GetCurrentReplicas(
 		return 1, fmt.Errorf("failed to get service info: %w", err)
 	}
 
-	var currentReplicas uint64 = 1
-	if replicas, ok := serviceInfo["Replicas"].(uint64); ok {
-		currentReplicas = replicas
+	if replicas, ok := serviceInfo["DesiredReplicas"].(uint64); ok {
+		return replicas, nil
 	}
-	return currentReplicas, nil
+	if replicas, ok := serviceInfo["Replicas"].(uint64); ok {
+		return replicas, nil
+	}
+	return 0, errors.New("only replicated services can be scaled")
 }
 
 // ScaleService scales a service to the specified number of replicas

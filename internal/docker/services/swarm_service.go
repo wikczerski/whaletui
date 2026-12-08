@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"strings"
 
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/swarm"
@@ -34,7 +33,7 @@ func (s *SwarmService) ListSwarmServices(ctx context.Context) ([]swarm.Service, 
 		return nil, err
 	}
 
-	services, err := s.cli.ServiceList(ctx, swarm.ServiceListOptions{})
+	services, err := s.cli.ServiceList(ctx, swarm.ServiceListOptions{Status: true})
 	if err != nil {
 		return nil, fmt.Errorf("failed to list swarm services: %w", err)
 	}
@@ -110,13 +109,18 @@ func (s *SwarmService) GetSwarmServiceLogs(ctx context.Context, id string) (stri
 		return "", err
 	}
 
+	service, err := s.InspectSwarmService(ctx, id)
+	if err != nil {
+		return "", err
+	}
 	response, err := s.getServiceLogsResponse(ctx, id)
 	if err != nil {
 		return "", err
 	}
 	defer s.closeServiceLogsResponse(response)
 
-	return s.readServiceLogs(response), nil
+	spec := service.Spec.TaskTemplate.ContainerSpec
+	return readDockerOutput(response, spec != nil && spec.TTY)
 }
 
 // ListSwarmNodes lists all swarm nodes
@@ -219,6 +223,7 @@ func (s *SwarmService) getServiceLogsResponse(
 		ShowStderr: true,
 		Timestamps: true,
 		Follow:     false,
+		Tail:       "100",
 	}
 
 	response, err := s.cli.ServiceLogs(ctx, id, options)
@@ -232,21 +237,4 @@ func (s *SwarmService) closeServiceLogsResponse(response io.ReadCloser) {
 	if err := response.Close(); err != nil {
 		s.log.Warn("Failed to close response", "error", err)
 	}
-}
-
-func (s *SwarmService) readServiceLogs(response io.ReadCloser) string {
-	output := &strings.Builder{}
-	buffer := make([]byte, 1024)
-
-	for {
-		n, err := response.Read(buffer)
-		if n > 0 {
-			output.Write(buffer[:n])
-		}
-		if err != nil {
-			break
-		}
-	}
-
-	return output.String()
 }

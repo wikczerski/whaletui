@@ -5,41 +5,37 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/rivo/tview"
 	"github.com/wikczerski/whaletui/internal/ui/constants"
 	"github.com/wikczerski/whaletui/internal/ui/interfaces"
+	"github.com/wikczerski/whaletui/internal/ui/readtask"
 )
 
 // HeaderManager manages the header section of the UI
 type HeaderManager struct {
 	ui         interfaces.UIInterface
 	headerFlex *tview.Flex
+	dockerInfo string
+	infoRead   readtask.Task[string]
 }
 
 // NewHeaderManager creates a new header manager
 func NewHeaderManager(ui interfaces.UIInterface) *HeaderManager {
-	return &HeaderManager{ui: ui}
+	return &HeaderManager{
+		ui: ui,
+		dockerInfo: fmt.Sprintf(constants.DockerInfoTemplate,
+			"Connecting…", "--", "--", "--", "--", constants.AppVersion),
+	}
 }
 
 // CreateHeaderSection creates the header section with Docker info, navigation, and actions
 func (hm *HeaderManager) CreateHeaderSection() tview.Primitive {
-	headerFlex := tview.NewFlex()
-	headerFlex.SetDirection(tview.FlexColumn)
-
-	// Add header views with proportions
-	dockerInfoView := hm.createHeaderView("Docker Info", hm.getDockerInfoText(), tview.AlignLeft)
-	navigationView := hm.createHeaderView("Navigation", hm.getNavigationText(), tview.AlignLeft)
-	actionsView := hm.createHeaderView("Actions", hm.getActionsText(), tview.AlignLeft)
-	logoView := hm.createHeaderView("WhaleTui", constants.WhaleTuiLogo, tview.AlignCenter)
-
-	headerFlex.AddItem(dockerInfoView, 0, 1, false)
-	headerFlex.AddItem(navigationView, 0, 1, false)
-	headerFlex.AddItem(actionsView, 0, 3, false)
-	headerFlex.AddItem(logoView, 0, 2, false)
-
-	hm.headerFlex = headerFlex
-	return headerFlex
+	hm.headerFlex = tview.NewFlex().SetDirection(tview.FlexColumn)
+	hm.UpdateAll()
+	hm.UpdateDockerInfo()
+	return hm.headerFlex
 }
 
 // UpdateAll updates all header content
@@ -52,7 +48,7 @@ func (hm *HeaderManager) UpdateAll() {
 	hm.headerFlex.Clear()
 
 	// Add header views with proportions
-	dockerInfoView := hm.createHeaderView("Docker Info", hm.getDockerInfoText(), tview.AlignLeft)
+	dockerInfoView := hm.createHeaderView("Docker Info", hm.dockerInfo, tview.AlignLeft)
 	navigationView := hm.createHeaderView("Navigation", hm.getNavigationText(), tview.AlignLeft)
 	actionsView := hm.createHeaderView("Actions", hm.getActionsText(), tview.AlignLeft)
 	logoView := hm.createHeaderView("WhaleTui", constants.WhaleTuiLogo, tview.AlignCenter)
@@ -64,7 +60,17 @@ func (hm *HeaderManager) UpdateAll() {
 }
 
 // UpdateDockerInfo updates the Docker info
-func (hm *HeaderManager) UpdateDockerInfo() { hm.UpdateAll() }
+func (hm *HeaderManager) UpdateDockerInfo() {
+	if hm.headerFlex == nil || hm.infoRead.Pending() {
+		return
+	}
+	hm.infoRead.Start(hm.ui, 10*time.Second, func(ctx context.Context) (string, error) {
+		return hm.getDockerInfoText(ctx), nil
+	}, func(content string, _ error) {
+		hm.dockerInfo = content
+		hm.UpdateAll()
+	})
+}
 
 // UpdateNavigation updates the navigation
 func (hm *HeaderManager) UpdateNavigation() { hm.UpdateAll() }
@@ -239,7 +245,7 @@ func (hm *HeaderManager) calculateStartIndex(lines []string, col, numColumns int
 }
 
 // getDockerInfoText returns the formatted Docker info text
-func (hm *HeaderManager) getDockerInfoText() string {
+func (hm *HeaderManager) getDockerInfoText(ctx context.Context) string {
 	services := hm.ui.GetServices()
 	if services == nil || !services.IsContainerServiceAvailable() {
 		return fmt.Sprintf(constants.DockerInfoTemplate,
@@ -252,7 +258,6 @@ func (hm *HeaderManager) getDockerInfoText() string {
 			"⚠️ Partial", "Available", "--", "--", "--", constants.AppVersion)
 	}
 
-	ctx := context.Background()
 	dockerInfoPtr, err := dockerInfoService.GetDockerInfo(ctx)
 	if err != nil || dockerInfoPtr == nil {
 		return fmt.Sprintf(constants.DockerInfoTemplate,

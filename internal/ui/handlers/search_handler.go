@@ -1,31 +1,22 @@
 package handlers
 
 import (
-	"fmt"
-	"log/slog"
-	"reflect"
-
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 	"github.com/wikczerski/whaletui/internal/config"
-	"github.com/wikczerski/whaletui/internal/logger"
 	"github.com/wikczerski/whaletui/internal/ui/interfaces"
 )
 
 // SearchHandler manages search functionality
 type SearchHandler struct {
 	*BaseInputHandler
-	searchInput    *tview.InputField
-	log            *slog.Logger
-	lastSearchTerm string
-	isExitingInput bool
+	searchInput *tview.InputField
 }
 
 // NewSearchHandler creates a new search handler
 func NewSearchHandler(ui interfaces.UIInterface) *SearchHandler {
 	return &SearchHandler{
 		BaseInputHandler: NewBaseInputHandler(ui),
-		log:              logger.GetLogger(),
 	}
 }
 
@@ -40,23 +31,15 @@ func (sh *SearchHandler) CreateSearchInput() *tview.InputField {
 
 // Enter activates search mode
 func (sh *SearchHandler) Enter() {
-	sh.SetActive(true)
-	sh.showSearchInput()
-
-	// Check if search is already active in the current view
-	if sh.isSearchCurrentlyActive() {
-		// Search is already active, just restore the input field
-		if sh.lastSearchTerm != "" {
-			sh.searchInput.SetText(sh.lastSearchTerm)
-		}
-	} else {
-		// Search is not active, restore the last search term and apply it
-		if sh.lastSearchTerm != "" {
-			sh.searchInput.SetText(sh.lastSearchTerm)
-			sh.ProcessSearch(sh.lastSearchTerm)
+	term := ""
+	if ui, ok := sh.ui.(interface{ GetCurrentView() any }); ok {
+		if view, ok := ui.GetCurrentView().(interface{ GetSearchTerm() string }); ok {
+			term = view.GetSearchTerm()
 		}
 	}
-
+	sh.showSearchInput()
+	sh.searchInput.SetText(term)
+	sh.SetActive(true)
 	sh.ShowInput()
 }
 
@@ -65,136 +48,33 @@ func (sh *SearchHandler) Exit() {
 	sh.SetActive(false)
 	sh.hideSearchInput()
 	sh.HideInput()
-	sh.clearSearch() // Clear search when exiting
+	sh.ProcessSearch("")
 }
 
-// ExitInputMode exits input mode but keeps search active
+// ExitInputMode hides the field while retaining the current filter.
 func (sh *SearchHandler) ExitInputMode() {
-	sh.isExitingInput = true
 	sh.SetActive(false)
 	sh.hideSearchInput()
-	// Don't hide the input completely, just make it invisible
-	// This preserves the search state
 	sh.HideInput()
-	// Note: Search remains active, we don't call clearSearch()
-	sh.isExitingInput = false
 }
 
-// HandleInput processes search input
+// HandleInput processes keys that finish editing the search.
 func (sh *SearchHandler) HandleInput(key tcell.Key) {
 	switch key {
 	case tcell.KeyEnter:
-		// Store the current search term and keep search active
-		currentTerm := sh.searchInput.GetText()
-		sh.lastSearchTerm = currentTerm
-		sh.log.Info("Enter pressed in search",
-			"currentTerm", currentTerm,
-			"lastSearchTerm", sh.lastSearchTerm)
-
-		// Ensure the search is applied before exiting input mode
-		sh.log.Info("About to call ProcessSearch", "currentTerm", currentTerm)
-		sh.ProcessSearch(currentTerm)
-		sh.log.Info("ProcessSearch completed", "currentTerm", currentTerm)
-
-		sh.log.Info("About to call ExitInputMode")
-		sh.ExitInputMode() // Exit input mode but keep search active
-		sh.log.Info("ExitInputMode completed")
+		sh.ExitInputMode()
 	case tcell.KeyEscape:
-		// Clear search and exit search mode
-		sh.searchInput.SetText("")
-		sh.lastSearchTerm = "" // Clear the stored search term
-		sh.clearSearch()
 		sh.Exit()
-	case tcell.KeyRune:
-		// User is typing - clear any error message
-		sh.ClearError()
-		// Real-time search is handled by SetChangedFunc, no need to process here
 	}
 }
 
-// ProcessSearch handles search functionality (public method)
+// ProcessSearch applies the filter on the active searchable view.
 func (sh *SearchHandler) ProcessSearch(searchTerm string) {
-	sh.lastSearchTerm = searchTerm // Store the search term
-	sh.processSearch(searchTerm)
-}
-
-// processSearch handles search functionality (private method)
-func (sh *SearchHandler) processSearch(searchTerm string) {
-	sh.log.Info("processSearch called", "searchTerm", searchTerm)
-	// Get the current view and try to call its search method
-	currentView := sh.getCurrentView()
-	if currentView != nil {
-		sh.log.Info("Current view found", "viewType", fmt.Sprintf("%T", currentView))
-		// Use reflection to call the Search method
-		viewValue := reflect.ValueOf(currentView)
-		searchMethod := viewValue.MethodByName("Search")
-
-		if searchMethod.IsValid() && !searchMethod.IsNil() {
-			sh.log.Info("Calling Search method via reflection", "searchTerm", searchTerm)
-			searchMethod.Call([]reflect.Value{reflect.ValueOf(searchTerm)})
-			sh.log.Info("Search method called successfully")
-		} else {
-			sh.log.Warn("Search method not found or invalid on current view",
-				"viewType", fmt.Sprintf("%T", currentView),
-			)
-		}
-	} else {
-		sh.log.Warn("No current view found for search")
-	}
-}
-
-// isSearchCurrentlyActive checks if search is currently active in the view
-func (sh *SearchHandler) isSearchCurrentlyActive() bool {
-	currentView := sh.getCurrentView()
-	if currentView == nil {
-		return false
-	}
-
-	// Try to call IsSearchActive method using reflection
-	viewValue := reflect.ValueOf(currentView)
-	isActiveMethod := viewValue.MethodByName("IsSearchActive")
-
-	if !isActiveMethod.IsValid() || isActiveMethod.IsNil() {
-		return false
-	}
-
-	results := isActiveMethod.Call([]reflect.Value{})
-	if len(results) == 0 || !results[0].CanInterface() {
-		return false
-	}
-
-	isActive, ok := results[0].Interface().(bool)
-	return ok && isActive
-}
-
-// clearSearch clears the current search
-func (sh *SearchHandler) clearSearch() {
-	currentView := sh.getCurrentView()
-	if currentView != nil {
-		// Use reflection to call the ClearSearch method
-		viewValue := reflect.ValueOf(currentView)
-		clearMethod := viewValue.MethodByName("ClearSearch")
-
-		if clearMethod.IsValid() && !clearMethod.IsNil() {
-			clearMethod.Call([]reflect.Value{})
+	if ui, ok := sh.ui.(interface{ GetCurrentView() any }); ok {
+		if view, ok := ui.GetCurrentView().(interface{ Search(string) }); ok {
+			view.Search(searchTerm)
 		}
 	}
-}
-
-// getCurrentView gets the currently active view
-func (sh *SearchHandler) getCurrentView() any {
-	// Try to get the actual view from the UI
-	if uiWithViews, ok := sh.ui.(interface{ GetCurrentView() any }); ok {
-		currentView := uiWithViews.GetCurrentView()
-		sh.log.Info("getCurrentView called",
-			"currentView", currentView,
-			"viewType", fmt.Sprintf("%T", currentView),
-		)
-		return currentView
-	}
-
-	sh.log.Warn("UI does not implement GetCurrentView interface")
-	return nil
 }
 
 // configureSearchInput sets up the search input styling and behavior
@@ -220,29 +100,12 @@ func (sh *SearchHandler) setupSearchStyling(themeManager *config.ThemeManager) {
 
 // setupSearchBehavior sets up the behavior for the search input
 func (sh *SearchHandler) setupSearchBehavior() {
-	// Set up real-time search using SetChangedFunc
 	sh.searchInput.SetChangedFunc(func(text string) {
-		sh.log.Info("SetChangedFunc called", "text", text, "isExitingInput", sh.isExitingInput)
-		// Don't process empty text if we're exiting input mode to avoid clearing search
-		if !sh.isExitingInput || text != "" {
-			sh.processSearch(text)
-		} else {
-			sh.log.Info("Skipping processSearch for empty text during exit")
+		if sh.IsActive() {
+			sh.ProcessSearch(text)
 		}
 	})
-
-	// Handle special keys and trigger search after input processing
-	sh.searchInput.SetDoneFunc(func(key tcell.Key) {
-		// Only process search for non-Enter keys to avoid double processing
-		if key != tcell.KeyEnter {
-			text := sh.searchInput.GetText()
-			sh.log.Info("SetDoneFunc called", "key", key, "text", text)
-			sh.processSearch(text)
-		} else {
-			sh.log.Info("SetDoneFunc called with Enter - skipping processSearch to avoid double processing")
-		}
-		sh.HandleInput(key)
-	})
+	sh.searchInput.SetDoneFunc(sh.HandleInput)
 }
 
 // hideSearchInput makes the search input completely invisible

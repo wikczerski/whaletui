@@ -141,12 +141,11 @@ func (sv *View) validateCommandExecution(command string) bool {
 func (sv *View) executeCommandWithArgs(args []string) {
 	ctx := context.Background()
 	output, err := sv.execFunc(ctx, sv.containerID, args, false)
+	sv.handleCommandOutput(output)
 	if err != nil {
 		sv.addOutput(fmt.Sprintf("Error: %s\n", err.Error()))
 		return
 	}
-
-	sv.handleCommandOutput(output)
 }
 
 // handleCommandOutput handles the command output

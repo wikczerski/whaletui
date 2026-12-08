@@ -1081,7 +1081,7 @@ func TestUI_BackspaceKeyBinding(t *testing.T) {
 	// Test Backspace in normal mode (should pass through)
 	event := tcell.NewEventKey(tcell.KeyBackspace, 0, tcell.ModNone)
 	result := ui.handleBackspaceKeyBinding(event)
-	assert.Nil(t, result, "Backspace should pass through in normal mode")
+	assert.Same(t, event, result, "Backspace should pass through in normal mode")
 
 	// Test Backspace in details mode (should return to main view)
 	ui.inDetailsMode = true

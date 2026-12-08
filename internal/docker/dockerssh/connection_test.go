@@ -7,29 +7,8 @@ import (
 	"github.com/wikczerski/whaletui/internal/logger"
 )
 
-func TestSSHConnection_GetLocalProxyHost(t *testing.T) {
-	conn := &SSHConnection{
-		localPort: 2376,
-	}
-
-	proxyHost := conn.GetLocalProxyHost()
-	assert.Equal(t, "tcp://127.0.0.1:2376", proxyHost)
-}
-
 func TestSSHConnection_Close(t *testing.T) {
-	conn := &SSHConnection{
-		log: logger.GetLogger(),
-	}
-	err := conn.Close()
-	assert.NoError(t, err)
-
-	conn = &SSHConnection{
-		client:  nil,
-		session: nil,
-		log:     logger.GetLogger(),
-	}
-	err = conn.Close()
-	assert.NoError(t, err)
+	assert.NoError(t, (&SSHConnection{}).Close())
 }
 
 func TestSSHContext_Close(t *testing.T) {
@@ -39,19 +18,4 @@ func TestSSHContext_Close(t *testing.T) {
 	}
 	err := conn.Close()
 	assert.NoError(t, err)
-}
-
-func TestSSHConnection_GetLocalProxyHost_Nil(t *testing.T) {
-	var conn *SSHConnection
-	proxyHost := conn.GetLocalProxyHost()
-	assert.Equal(t, "tcp://127.0.0.1:0", proxyHost)
-}
-
-func TestSSHConnection_GetLocalProxyHost_InvalidPort(t *testing.T) {
-	conn := &SSHConnection{
-		localPort: -1,
-	}
-
-	proxyHost := conn.GetLocalProxyHost()
-	assert.Equal(t, "tcp://127.0.0.1:2375", proxyHost)
 }

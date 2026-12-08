@@ -49,22 +49,37 @@ func (s *ServiceService) InspectService(ctx context.Context, id string) (map[str
 		return nil, fmt.Errorf("failed to inspect swarm service: %w", err)
 	}
 
-	// Convert to map for inspection
+	task := service.Spec.TaskTemplate
+	var container swarm.ContainerSpec
+	if task.ContainerSpec != nil {
+		container = *task.ContainerSpec
+	}
+	var constraints []string
+	if task.Placement != nil {
+		constraints = task.Placement.Constraints
+	}
 	result := map[string]any{
 		"ID":          service.ID,
 		"Name":        service.Spec.Name,
-		"Image":       service.Spec.TaskTemplate.ContainerSpec.Image,
+		"Image":       container.Image,
 		"Mode":        getServiceMode(service.Spec.Mode),
-		"Replicas":    getServiceReplicas(service.Spec.Mode),
+		"Replicas":    getServiceReplicas(service),
 		"Ports":       getServicePorts(service.Spec.EndpointSpec),
 		"CreatedAt":   service.CreatedAt,
 		"UpdatedAt":   service.UpdatedAt,
 		"Status":      getServiceStatus(service.UpdateStatus),
 		"Labels":      service.Spec.Labels,
-		"Env":         service.Spec.TaskTemplate.ContainerSpec.Env,
-		"Command":     service.Spec.TaskTemplate.ContainerSpec.Command,
-		"Args":        service.Spec.TaskTemplate.ContainerSpec.Args,
-		"Constraints": service.Spec.TaskTemplate.Placement.Constraints,
+		"Env":         container.Env,
+		"Command":     container.Command,
+		"Args":        container.Args,
+		"Constraints": constraints,
+	}
+	if replicated := service.Spec.Mode.Replicated; replicated != nil {
+		replicas := uint64(1)
+		if replicated.Replicas != nil {
+			replicas = *replicated.Replicas
+		}
+		result["DesiredReplicas"] = replicas
 	}
 
 	return result, nil
@@ -92,10 +107,16 @@ func (s *ServiceService) ScaleService(ctx context.Context, id string, replicas u
 }
 
 // UpdateService updates a swarm service
-func (s *ServiceService) UpdateService(_ context.Context, _ string, _ any) error {
-	// This is a placeholder - in a real implementation, you would need to
-	// properly handle the spec conversion and validation
-	return errors.New("update service not implemented yet")
+func (s *ServiceService) UpdateService(ctx context.Context, id string, spec any) error {
+	serviceSpec, ok := spec.(swarm.ServiceSpec)
+	if !ok {
+		return fmt.Errorf("invalid swarm service specification: %T", spec)
+	}
+	current, err := s.client.InspectSwarmService(ctx, id)
+	if err != nil {
+		return fmt.Errorf("inspect service for update: %w", err)
+	}
+	return s.client.UpdateSwarmService(ctx, id, current.Version, serviceSpec)
 }
 
 // RemoveService removes a swarm service
@@ -119,6 +140,14 @@ func (s *ServiceService) GetServiceLogs(ctx context.Context, id string) (string,
 	return logs, nil
 }
 
+// GetTaskLogs reads an individual task's logs through the Swarm manager.
+func (s *ServiceService) GetTaskLogs(ctx context.Context, id string) (string, error) {
+	if s.client == nil || s.client.Swarm == nil {
+		return "", errors.New("Swarm task logs service not available")
+	}
+	return s.client.Swarm.GetSwarmTaskLogs(ctx, id)
+}
+
 // GetActions returns the available actions for swarm services
 func (s *ServiceService) GetActions() map[rune]string {
 	return map[rune]string{
@@ -126,12 +155,13 @@ func (s *ServiceService) GetActions() map[rune]string {
 		's': "Scale",
 		'r': "Remove",
 		'l': "Logs",
+		't': "Tasks",
 	}
 }
 
 // GetActionsString returns the available actions as a string
 func (s *ServiceService) GetActionsString() string {
-	return "<i>: Inspect\n<s>: Scale\n<r>: Remove\n<l>: Logs"
+	return "<t>: Tasks\n<i>: Inspect\n<s>: Scale\n<r>: Remove\n<l>: Logs"
 }
 
 // GetNavigation returns the available navigation options for swarm services as a map
@@ -150,19 +180,17 @@ func (s *ServiceService) GetNavigationString() string {
 }
 
 // convertToSharedService converts a Docker swarm service to shared service
-func (s *ServiceService) convertToSharedService(dockerService any) shared.SwarmService {
-	service, ok := dockerService.(swarm.Service)
-	if !ok {
-		s.log.Error("Failed to convert docker service to swarm.Service type")
-		return shared.SwarmService{}
+func (s *ServiceService) convertToSharedService(service swarm.Service) shared.SwarmService {
+	var image string
+	if spec := service.Spec.TaskTemplate.ContainerSpec; spec != nil {
+		image = spec.Image
 	}
-
 	return shared.SwarmService{
 		ID:        service.ID,
 		Name:      service.Spec.Name,
-		Image:     service.Spec.TaskTemplate.ContainerSpec.Image,
+		Image:     image,
 		Mode:      getServiceMode(service.Spec.Mode),
-		Replicas:  getServiceReplicas(service.Spec.Mode),
+		Replicas:  getServiceReplicas(service),
 		Ports:     getServicePorts(service.Spec.EndpointSpec),
 		CreatedAt: service.CreatedAt,
 		UpdatedAt: service.UpdatedAt,
@@ -173,7 +201,7 @@ func (s *ServiceService) convertToSharedService(dockerService any) shared.SwarmS
 // validateServiceForScaling validates that the service can be scaled
 func (s *ServiceService) validateServiceForScaling(service swarm.Service) error {
 	if service.Spec.Mode.Replicated == nil {
-		return errors.New("cannot scale global service")
+		return errors.New("only replicated services can be scaled")
 	}
 	return nil
 }
@@ -184,37 +212,32 @@ func (s *ServiceService) updateServiceReplicas(service swarm.Service, replicas u
 }
 
 // Helper functions for service inspection
-func getServiceMode(mode any) string {
-	if mode == nil {
-		return "unknown"
-	}
-
-	switch mode.(type) {
-	case *swarm.ReplicatedService:
+func getServiceMode(mode swarm.ServiceMode) string {
+	switch {
+	case mode.Replicated != nil:
 		return "replicated"
-	case *swarm.GlobalService:
+	case mode.Global != nil:
 		return "global"
+	case mode.ReplicatedJob != nil:
+		return "replicated-job"
+	case mode.GlobalJob != nil:
+		return "global-job"
 	default:
 		return "unknown"
 	}
 }
 
-func getServiceReplicas(mode any) string {
-	if mode == nil {
-		return "0/0"
+func getServiceReplicas(service swarm.Service) string {
+	if status := service.ServiceStatus; status != nil {
+		return fmt.Sprintf("%d/%d", status.RunningTasks, status.DesiredTasks)
 	}
-
-	switch m := mode.(type) {
-	case *swarm.ReplicatedService:
-		if m.Replicas != nil {
-			return fmt.Sprintf("%d", *m.Replicas)
-		}
-		return "0"
-	case *swarm.GlobalService:
+	if replicated := service.Spec.Mode.Replicated; replicated != nil && replicated.Replicas != nil {
+		return fmt.Sprintf("%d", *replicated.Replicas)
+	}
+	if service.Spec.Mode.Global != nil {
 		return "global"
-	default:
-		return "0/0"
 	}
+	return "—"
 }
 
 func getServicePorts(endpointSpec *swarm.EndpointSpec) []string {

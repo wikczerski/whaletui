@@ -2,14 +2,28 @@ package ui
 
 import (
 	"fmt"
-	"time"
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
+	"github.com/wikczerski/whaletui/internal/ui/constants"
+	"github.com/wikczerski/whaletui/internal/ui/handlers"
 )
 
 // handleGlobalKeyBindings handles all global key bindings
 func (ui *UI) handleGlobalKeyBindings(event *tcell.EventKey) *tcell.EventKey {
+	if ui.reads != nil && event == ui.reads.event {
+		ui.applyReadResults()
+		return nil
+	}
+	if ui.stopEvent != nil && event == ui.stopEvent {
+		ui.app.Stop()
+		return nil
+	}
+	if ui.refreshEvent != nil && event == ui.refreshEvent {
+		defer ui.refreshPending.Store(false)
+		ui.Refresh()
+		return nil
+	}
 	if ui.shouldSkipGlobalKeyBindings() {
 		return event
 	}
@@ -33,7 +47,7 @@ func (ui *UI) routeKeyBinding(event *tcell.EventKey) *tcell.EventKey {
 	}
 
 	if currentFocus == searchInput {
-		return ui.handleSearchModeKeyBindings(event)
+		return event
 	}
 
 	if ui.isExecCommandInputActive() {
@@ -45,38 +59,6 @@ func (ui *UI) routeKeyBinding(event *tcell.EventKey) *tcell.EventKey {
 	}
 
 	return ui.handleNormalModeKeyBindings(event)
-}
-
-// handleSearchModeKeyBindings handles key bindings when in search mode
-func (ui *UI) handleSearchModeKeyBindings(event *tcell.EventKey) *tcell.EventKey {
-	// Handle special keys
-	switch event.Key() {
-	case tcell.KeyEnter:
-		ui.searchHandler.HandleInput(event.Key())
-		return nil
-	case tcell.KeyEscape:
-		ui.searchHandler.HandleInput(event.Key())
-		return nil
-	case tcell.KeyRune, tcell.KeyBackspace, tcell.KeyBackspace2:
-		// For typing and backspace, let the input field handle it first
-		// Then manually trigger search with the updated text
-		result := event
-		// Let the input field process the key first
-		if ui.searchHandler.GetInput() != nil {
-			// The input field will update its text, then we trigger search
-			go func() {
-				// Small delay to let the input field update
-				time.Sleep(1 * time.Millisecond)
-				text := ui.searchHandler.GetInput().GetText()
-				ui.log.Info("Key binding goroutine calling ProcessSearch", "text", text)
-				ui.searchHandler.ProcessSearch(text)
-			}()
-		}
-		return result
-	default:
-		// Let the input field handle other keys
-		return event
-	}
 }
 
 // handleCommandModeKeyBindings handles key bindings when in command mode
@@ -157,7 +139,25 @@ func (ui *UI) handleNormalModeKeyBindings(event *tcell.EventKey) *tcell.EventKey
 		return ui.handleGlobalRuneKeyBindings(event)
 	case tcell.KeyCtrlC:
 		return ui.handleCtrlCKeyBinding(event)
-	case tcell.KeyBackspace:
+	case tcell.KeyF2:
+		ui.OpenWorkflow(handlers.Workflow{Title: "Docker workflows", View: "help"})
+		return nil
+	case tcell.KeyF5:
+		switch {
+		case ui.inLogsMode && ui.logsView != nil:
+			ui.logsView.LoadLogs()
+		case ui.statsView != nil:
+			ui.statsView.Refresh()
+		default:
+			ui.RefreshCurrentTable()
+		}
+		return nil
+	case tcell.KeyEscape:
+		if ui.isSwarmTaskTable() {
+			ui.switchView(constants.ViewSwarmServices)
+			return nil
+		}
+	case tcell.KeyBackspace, tcell.KeyBackspace2:
 		// Handle Backspace to go back from subviews
 		return ui.handleBackspaceKeyBinding(event)
 	}
@@ -168,7 +168,7 @@ func (ui *UI) handleNormalModeKeyBindings(event *tcell.EventKey) *tcell.EventKey
 func (ui *UI) handleGlobalRuneKeyBindings(event *tcell.EventKey) *tcell.EventKey {
 	ui.log.Info("Global rune key handler called", "key", string(event.Rune()))
 
-	if ui.handleQuitKey(event) || ui.handleCommandModeKey(event) {
+	if ui.handleQuitKey(event) || ui.handleCommandModeKey(event) || ui.handleResourceShortcut(event.Rune()) {
 		return nil
 	}
 
@@ -217,15 +217,14 @@ func (ui *UI) handleCtrlCKeyBinding(_ *tcell.EventKey) *tcell.EventKey {
 }
 
 // handleBackspaceKeyBinding handles Backspace key binding for subview navigation
-func (ui *UI) handleBackspaceKeyBinding(_ *tcell.EventKey) *tcell.EventKey {
+func (ui *UI) handleBackspaceKeyBinding(event *tcell.EventKey) *tcell.EventKey {
 	// Only handle Backspace when in details mode or logs mode, but NOT in shell mode
 	if (ui.inDetailsMode || ui.inLogsMode) && !ui.isShellViewActive() {
 		ui.log.Info("Backspace pressed in subview, returning to main view")
 		ui.ShowCurrentView()
 		return nil // Consume the event
 	}
-	// If not in a subview or in shell mode, let the event pass through
-	return nil
+	return event
 }
 
 // isExecCommandInputActive checks if exec command input is currently active

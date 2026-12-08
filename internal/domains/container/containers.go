@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"time"
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/wikczerski/whaletui/internal/logger"
@@ -54,6 +55,7 @@ func (cv *ContainersView) setupBasicCallbacks() {
 	cv.FormatRow = func(c shared.Container) []string { return cv.formatContainerRow(&c) }
 	cv.GetRowColor = func(c shared.Container) tcell.Color { return cv.getStateColor(&c) }
 	cv.GetItemID = func(c shared.Container) string { return c.ID }
+	cv.GetCreatedAt = func(c shared.Container) time.Time { return c.Created }
 	cv.GetItemName = func(c shared.Container) string { return c.Name }
 }
 
@@ -211,6 +213,12 @@ func (cv *ContainersView) extractActionsFromContainerService(containerService an
 }
 
 func (cv *ContainersView) handleContainerKey(key rune, container *shared.Container) {
+	if key == 'm' {
+		if dashboard, ok := cv.GetUI().(interface{ ShowContainerStats(string, string) }); ok {
+			dashboard.ShowContainerStats(container.ID, container.Name)
+		}
+		return
+	}
 	services := cv.GetUI().GetServicesAny()
 
 	// Type assertion to get the service factory
@@ -241,7 +249,6 @@ func (cv *ContainersView) getStateColor(container *shared.Container) tcell.Color
 }
 
 func (cv *ContainersView) showContainerDetails(container *shared.Container) {
-	ctx := context.Background()
 	services := cv.GetUI().GetServicesAny()
 
 	// Type assertion to get the service factory
@@ -251,8 +258,7 @@ func (cv *ContainersView) showContainerDetails(container *shared.Container) {
 			if inspectService, ok := containerService.(interface {
 				InspectContainer(context.Context, string) (map[string]any, error)
 			}); ok {
-				inspectData, err := inspectService.InspectContainer(ctx, container.ID)
-				cv.ShowItemDetails(*container, inspectData, err)
+				cv.InspectItem(*container, inspectService.InspectContainer)
 			}
 		}
 	}

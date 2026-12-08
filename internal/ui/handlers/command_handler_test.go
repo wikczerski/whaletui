@@ -211,7 +211,6 @@ func TestGetAutocomplete(t *testing.T) {
 	handler := NewCommandHandler(mockUI)
 
 	suggestions := handler.getAutocomplete("")
-	assert.Len(t, suggestions, 11)
 	assert.Contains(t, suggestions, "containers")
 	assert.Contains(t, suggestions, "images")
 	assert.Contains(t, suggestions, "volumes")
@@ -226,16 +225,16 @@ func TestGetAutocomplete(t *testing.T) {
 	assert.Contains(t, suggestions, "r")
 
 	suggestions = handler.getAutocomplete("c")
-	assert.Len(t, suggestions, 1)
-	assert.Contains(t, suggestions, "containers")
+	assert.ElementsMatch(t, []string{
+		"containers", "create", "create container", "create volume", "create network", "container", "compose", "context",
+	}, suggestions)
 
-	suggestions = handler.getAutocomplete("C")
-	assert.Len(t, suggestions, 1)
-	assert.Contains(t, suggestions, "containers")
+	assert.Equal(t, suggestions, handler.getAutocomplete("C"))
 
 	suggestions = handler.getAutocomplete("s")
-	assert.Len(t, suggestions, 1)
-	assert.Contains(t, suggestions, "services")
+	assert.ElementsMatch(t, []string{"services", "swarm"}, suggestions)
+
+	assert.Empty(t, handler.getAutocomplete("containers"))
 
 	suggestions = handler.getAutocomplete("xyz")
 	assert.Len(t, suggestions, 0)

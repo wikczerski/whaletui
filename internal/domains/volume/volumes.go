@@ -3,7 +3,7 @@ package volume
 import (
 	"context"
 	"errors"
-	"fmt"
+	"time"
 
 	"github.com/wikczerski/whaletui/internal/shared"
 	"github.com/wikczerski/whaletui/internal/ui/formatters"
@@ -16,7 +16,7 @@ import (
 // VolumesView displays and manages Docker volumes
 type VolumesView struct {
 	*uishared.BaseView[shared.Volume]
-	executor *handlers.OperationExecutor
+	handlers *handlers.ActionHandlers
 }
 
 // NewVolumesView creates a new volumes view
@@ -26,7 +26,7 @@ func NewVolumesView(ui interfaces.UIInterface) *VolumesView {
 
 	vv := &VolumesView{
 		BaseView: baseView,
-		executor: handlers.NewOperationExecutor(ui),
+		handlers: handlers.NewActionHandlers(ui),
 	}
 
 	setupVolumeViewCallbacks(vv)
@@ -45,6 +45,7 @@ func (vv *VolumesView) setupBasicCallbacks() {
 	vv.ListItems = vv.listVolumes
 	vv.FormatRow = func(v shared.Volume) []string { return vv.formatVolumeRow(&v) }
 	vv.GetItemID = func(v shared.Volume) string { return v.Name }
+	vv.GetCreatedAt = func(v shared.Volume) time.Time { return v.CreatedAt }
 	vv.GetItemName = func(v shared.Volume) string { return v.Name }
 }
 
@@ -56,49 +57,18 @@ func (vv *VolumesView) setupActionCallbacks() {
 }
 
 func (vv *VolumesView) listVolumes(ctx context.Context) ([]shared.Volume, error) {
-	services := vv.GetUI().GetServicesAny()
-	if services == nil {
+	service := vv.getVolumeService(vv.GetUI().GetServicesAny())
+	if service == nil {
 		return []shared.Volume{}, nil
 	}
-
-	return vv.getVolumesFromService(ctx, services)
+	return service.ListVolumes(ctx)
 }
 
-// getVolumesFromService retrieves volumes from the service factory
-func (vv *VolumesView) getVolumesFromService(
-	ctx context.Context,
-	services any,
-) ([]shared.Volume, error) {
-	serviceFactory, ok := services.(interfaces.ServiceFactoryInterface)
-	if !ok {
-		return []shared.Volume{}, nil
+func (vv *VolumesView) getVolumeService(services any) interfaces.VolumeService {
+	if factory, ok := services.(interfaces.ServiceFactoryInterface); ok {
+		return factory.GetVolumeService()
 	}
-
-	volumeService := serviceFactory.GetVolumeService()
-	if volumeService == nil {
-		return []shared.Volume{}, nil
-	}
-
-	return vv.executeVolumeList(ctx, volumeService)
-}
-
-// executeVolumeList executes the volume list operation
-func (vv *VolumesView) executeVolumeList(
-	ctx context.Context,
-	volumeService any,
-) ([]shared.Volume, error) {
-	if volumeService == nil {
-		return []shared.Volume{}, nil
-	}
-
-	volumes, err := volumeService.(interface {
-		ListVolumes(context.Context) ([]shared.Volume, error)
-	}).ListVolumes(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	return volumes, nil
+	return nil
 }
 
 func (vv *VolumesView) formatVolumeRow(volume *shared.Volume) []string {
@@ -114,138 +84,33 @@ func (vv *VolumesView) formatVolumeRow(volume *shared.Volume) []string {
 func (vv *VolumesView) getVolumeActions() map[rune]string {
 	return map[rune]string{
 		'd': "Delete",
+		'r': "Remove",
 		'i': "Inspect",
 	}
 }
 
-func (vv *VolumesView) handleAction(key rune, volume *shared.Volume) {
-	services := vv.GetUI().GetServicesAny()
-	if services == nil {
+func (vv *VolumesView) handleAction(key rune, item *shared.Volume) {
+	service := vv.getVolumeService(vv.GetUI().GetServicesAny())
+	if service == nil {
 		return
 	}
-
-	// Type assertion to get the service factory
-	if serviceFactory, ok := services.(interface{ GetVolumeService() any }); ok {
-		if serviceFactory.GetVolumeService() != nil {
-			switch key {
-			case 'd':
-				vv.deleteVolume(volume.Name)
-			case 'i':
-				vv.inspectVolume(volume.Name)
-			}
-		}
+	switch key {
+	case 'd', 'r':
+		vv.handlers.HandleDeleteAction("volume", item.Name, item.Name, func(ctx context.Context, id string, _ bool) error {
+			return service.RemoveVolume(ctx, id, false)
+		}, vv.Refresh)
+	case 'i':
+		vv.handlers.HandleInspectAction("volume", item.Name, service.InspectVolume)
 	}
 }
 
-func (vv *VolumesView) showVolumeDetails(volume *shared.Volume) {
-	ctx := context.Background()
-	services := vv.GetUI().GetServicesAny()
-	if services == nil {
-		vv.ShowItemDetails(*volume, nil, errors.New("volume service not available"))
+func (vv *VolumesView) showVolumeDetails(item *shared.Volume) {
+	service := vv.getVolumeService(vv.GetUI().GetServicesAny())
+	if service == nil {
+		vv.ShowItemDetails(*item, nil, errors.New("volume service not available"))
 		return
 	}
-
-	inspectService := vv.getVolumeInspectService(services)
-	if inspectService == nil {
-		vv.ShowItemDetails(*volume, nil, errors.New("volume service not available"))
-		return
-	}
-
-	vv.executeVolumeInspection(ctx, volume, inspectService)
-}
-
-// executeVolumeInspection performs the actual volume inspection
-func (vv *VolumesView) executeVolumeInspection(
-	ctx context.Context,
-	volume *shared.Volume,
-	inspectService interface {
-		InspectVolume(context.Context, string) (map[string]any, error)
-	},
-) {
-	inspectData, err := inspectService.InspectVolume(ctx, volume.Name)
-	vv.ShowItemDetails(*volume, inspectData, err)
-}
-
-// getVolumeInspectService extracts the volume inspect service from the services interface
-func (vv *VolumesView) getVolumeInspectService(services any) interface {
-	InspectVolume(context.Context, string) (map[string]any, error)
-} {
-	serviceFactory, ok := services.(interface{ GetVolumeService() any })
-	if !ok {
-		return nil
-	}
-
-	volumeService := serviceFactory.GetVolumeService()
-	if volumeService == nil {
-		return nil
-	}
-
-	inspectService, ok := volumeService.(interface {
-		InspectVolume(context.Context, string) (map[string]any, error)
-	})
-	if !ok {
-		return nil
-	}
-
-	return inspectService
-}
-
-func (vv *VolumesView) deleteVolume(name string) {
-	vv.executor.ExecuteWithConfirmation(
-		fmt.Sprintf("Delete volume %s?", name),
-		func() error {
-			services := vv.GetUI().GetServicesAny()
-			if services == nil {
-				return errors.New("volume service not available")
-			}
-
-			// Type assertion to get the service factory
-			if serviceFactory, ok := services.(interface{ GetVolumeService() any }); ok {
-				if volumeService := serviceFactory.GetVolumeService(); volumeService != nil {
-					// Type assertion to get the RemoveVolume method
-					if removeService, ok := volumeService.(interface {
-						RemoveVolume(context.Context, string, bool) error
-					}); ok {
-						ctx := context.Background()
-						// Force removal to handle cases where volume might be in use
-						return removeService.RemoveVolume(ctx, name, true)
-					}
-				}
-			}
-
-			return errors.New("volume service not available")
-		},
-		func() { vv.Refresh() },
-	)
-}
-
-func (vv *VolumesView) inspectVolume(name string) {
-	services := vv.GetUI().GetServicesAny()
-	if services == nil {
-		return
-	}
-
-	inspectService := vv.getVolumeInspectService(services)
-	if inspectService == nil {
-		return
-	}
-
-	vv.performVolumeInspection(name, inspectService)
-}
-
-// performVolumeInspection performs the actual volume inspection
-func (vv *VolumesView) performVolumeInspection(name string, inspectService interface {
-	InspectVolume(context.Context, string) (map[string]any, error)
-},
-) {
-	ctx := context.Background()
-	inspectData, err := inspectService.InspectVolume(ctx, name)
-	if err != nil {
-		vv.GetUI().ShowError(err)
-		return
-	}
-
-	vv.ShowItemDetails(shared.Volume{Name: name}, inspectData, err)
+	vv.InspectItem(*item, service.InspectVolume)
 }
 
 // setupVolumeCharacterLimits sets up character limits for table columns

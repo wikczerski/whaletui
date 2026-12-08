@@ -5,7 +5,9 @@ import (
 	"context"
 	"time"
 
+	dockertypes "github.com/docker/docker/api/types/container"
 	"github.com/wikczerski/whaletui/internal/docker"
+	"github.com/wikczerski/whaletui/internal/docker/services"
 	"github.com/wikczerski/whaletui/internal/domains/container"
 	"github.com/wikczerski/whaletui/internal/domains/image"
 	"github.com/wikczerski/whaletui/internal/domains/logs"
@@ -32,6 +34,7 @@ type ServiceFactoryInterface interface {
 
 // ServiceFactory creates and manages all services
 type ServiceFactory struct {
+	dockerClient        *docker.Client
 	ContainerService    interfaces.ContainerService
 	ImageService        interfaces.ImageService
 	VolumeService       interfaces.VolumeService
@@ -60,6 +63,7 @@ func NewServiceFactory(client *docker.Client) *ServiceFactory {
 	dockerInfoService := &dockerInfoServiceWrapper{service: sharedDockerInfoService}
 
 	return &ServiceFactory{
+		dockerClient:        client,
 		ContainerService:    uiServices.container,
 		ImageService:        uiServices.image,
 		VolumeService:       uiServices.volume,
@@ -99,10 +103,16 @@ func createUIServices(
 	containerService sharedInterfaces.ContainerService,
 ) uiServices {
 	return uiServices{
-		container: &containerServiceAdapter{service: containerService},
-		image:     &imageServiceAdapter{service: image.NewImageService(client)},
-		volume:    &volumeServiceAdapter{service: volume.NewVolumeService(client)},
-		network:   &networkServiceAdapter{service: network.NewNetworkService(client)},
+		container: &containerServiceAdapter{
+			service: containerService, stats: client.GetContainerStats, terminal: client.Container,
+		},
+		image: &imageServiceAdapter{
+			service:       image.NewImageService(client),
+			pull:          client.Image.PullImage,
+			pullAnonymous: client.Image.PullImageAnonymous,
+		},
+		volume:  &volumeServiceAdapter{service: volume.NewVolumeService(client)},
+		network: &networkServiceAdapter{service: network.NewNetworkService(client)},
 	}
 }
 
@@ -124,7 +134,17 @@ func createSwarmServices(client *docker.Client) swarmServices {
 
 // containerServiceAdapter adapts shared.ContainerService to interfaces.ContainerService
 type containerServiceAdapter struct {
-	service sharedInterfaces.ContainerService
+	service  sharedInterfaces.ContainerService
+	stats    func(context.Context, string) (dockertypes.StatsResponse, error)
+	terminal *services.ContainerService
+}
+
+func (a *containerServiceAdapter) AttachTerminal(ctx context.Context, id string) (*services.ContainerTerminal, error) {
+	return a.terminal.AttachTerminal(ctx, id)
+}
+
+func (a *containerServiceAdapter) GetContainerStats(ctx context.Context, id string) (dockertypes.StatsResponse, error) {
+	return a.stats(ctx, id)
 }
 
 func (a *containerServiceAdapter) ListContainers(ctx context.Context) ([]shared.Container, error) {
@@ -205,7 +225,17 @@ func (a *containerServiceAdapter) GetNavigationString() string {
 
 // imageServiceAdapter adapts shared.ImageService to interfaces.ImageService
 type imageServiceAdapter struct {
-	service sharedInterfaces.ImageService
+	service       sharedInterfaces.ImageService
+	pull          func(context.Context, string) error
+	pullAnonymous func(context.Context, string) error
+}
+
+func (a *imageServiceAdapter) PullImage(ctx context.Context, reference string) error {
+	return a.pull(ctx, reference)
+}
+
+func (a *imageServiceAdapter) PullImageAnonymous(ctx context.Context, reference string) error {
+	return a.pullAnonymous(ctx, reference)
 }
 
 func (a *imageServiceAdapter) ListImages(ctx context.Context) ([]shared.Image, error) {

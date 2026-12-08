@@ -4,7 +4,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
+	"net/url"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -46,7 +49,7 @@ func setupConnectFlags() {
 		String("host", "", "Remote Docker host (e.g., 192.168.1.100, tcp://192.168.1.100, or ssh://user@host)")
 	connectCmd.Flags().
 		String("user", "", "SSH username for remote host connection (not needed if host includes ssh:// scheme)")
-	connectCmd.Flags().Int("port", 2375, "Port for SSH fallback Docker proxy (default: 2375)")
+	connectCmd.Flags().Int("port", 0, "Override the connection port (defaults to the port in the URL or the protocol default)")
 	connectCmd.Flags().Bool("diagnose", false, "Run SSH connection diagnostics before connecting")
 	connectCmd.Flags().
 		StringVar(&sshKeyPath, "ssh-key-path", "", "Path to SSH private key file for authentication")
@@ -65,16 +68,16 @@ func runConnectCommand(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 
-	cfg, err := loadAndConfigureConnection(host, user, port)
+	cfg, err := loadAndConfigureConnection(cmd, host, user, port)
 	if err != nil {
 		return err
 	}
 
-	// Apply SSH authentication options
-	applySSHOptions(cfg)
-
-	if diagnose {
-		runDiagnosticsIfRequested(host, user, port, log)
+	if !strings.HasPrefix(host, "tcp://") {
+		applySSHOptions(cfg)
+		if diagnose {
+			runDiagnosticsIfRequested(cfg.RemoteHost, user, port, log)
+		}
 	}
 
 	return connectToRemoteHost(host, user, cfg, log)
@@ -108,41 +111,54 @@ func extractConnectFlags(cmd *cobra.Command) (host, user string, port int, diagn
 }
 
 func validateConnectParameters(host, user string) error {
-	if strings.HasPrefix(host, "ssh://") {
+	if strings.HasPrefix(host, "ssh://") || strings.HasPrefix(host, "tcp://") {
 		return nil
 	}
 
 	if user == "" {
-		return errors.New("--user flag is required when not using ssh:// URL format")
+		return errors.New("--user flag is required for an SSH host without a URL")
 	}
 
 	return nil
 }
 
-func loadAndConfigureConnection(host, user string, port int) (*config.Config, error) {
+func loadAndConfigureConnection(cmd *cobra.Command, host, user string, port int) (*config.Config, error) {
 	cfg, err := config.Load()
 	if err != nil {
 		return nil, err
 	}
 
-	configureRemoteConnection(cfg, host, user, port)
-	applyFlagOverrides(cfg)
-	setLogLevel(cfg.LogLevel)
+	if err := configureRemoteConnection(cfg, host, user, port); err != nil {
+		return nil, err
+	}
+	applyFlagOverrides(cmd, cfg)
+	logger.SetLevelWithPath(cfg.LogLevel, cfg.LogFilePath)
 
 	return cfg, nil
 }
 
-func configureRemoteConnection(cfg *config.Config, host, user string, port int) {
-	if strings.HasPrefix(host, "ssh://") {
-		cfg.RemoteHost = host
-		cfg.DockerHost = host
-	} else {
-		sshURL := fmt.Sprintf("ssh://%s@%s", user, host)
-		cfg.RemoteHost = sshURL
-		cfg.DockerHost = sshURL
+func configureRemoteConnection(cfg *config.Config, host, user string, port int) error {
+	if port < 0 || port > 65535 {
+		return errors.New("--port must be between 1 and 65535")
 	}
+	if !strings.Contains(host, "://") {
+		host = fmt.Sprintf("ssh://%s@%s", user, host)
+	}
+	endpoint, err := url.Parse(host)
+	if err != nil {
+		return fmt.Errorf("invalid Docker endpoint: %w", err)
+	}
+	if endpoint.Hostname() == "" || (endpoint.Scheme != "ssh" && endpoint.Scheme != "tcp") {
+		return errors.New("Docker endpoint must specify an SSH or TCP host")
+	}
+	if port != 0 {
+		endpoint.Host = net.JoinHostPort(endpoint.Hostname(), strconv.Itoa(port))
+	}
+	cfg.RemoteHost = endpoint.String()
+	cfg.DockerHost = cfg.RemoteHost
 	cfg.RemoteUser = user
 	cfg.RemotePort = port
+	return nil
 }
 
 func runDiagnosticsIfRequested(host, user string, port int, log *slog.Logger) {
@@ -173,7 +189,14 @@ func runSSHDiagnostics(host, user string, _ int, log *slog.Logger) error {
 
 func extractSSHHost(host, user string) string {
 	if strings.HasPrefix(host, "ssh://") {
-		return host[6:]
+		endpoint, err := url.Parse(host)
+		if err != nil {
+			return ""
+		}
+		if endpoint.User == nil {
+			return endpoint.Host
+		}
+		return endpoint.User.Username() + "@" + endpoint.Host
 	}
 
 	if user == "" {

@@ -208,7 +208,7 @@ func TestImagesView_HandleAction_Delete(t *testing.T) {
 	imagesView := NewImagesView(ui)
 
 	// Test that the key handler is properly set up
-	assert.NotNil(t, imagesView.handleImageKey)
+	assert.NotNil(t, imagesView.handleAction)
 }
 
 func TestImagesView_HandleAction_Inspect(t *testing.T) {
@@ -216,7 +216,7 @@ func TestImagesView_HandleAction_Inspect(t *testing.T) {
 	imagesView := NewImagesView(ui)
 
 	// Test that the key handler is properly set up
-	assert.NotNil(t, imagesView.handleImageKey)
+	assert.NotNil(t, imagesView.handleAction)
 }
 
 func TestImagesView_HandleAction_InvalidSelection(t *testing.T) {

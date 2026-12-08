@@ -1,12 +1,9 @@
 package dockerssh
 
 import (
-	"fmt"
-	"net"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 func TestParseSSHHost(t *testing.T) {
@@ -87,19 +84,5 @@ func TestGetSSHKeyPath(t *testing.T) {
 		assert.Contains(t, err.Error(), "no SSH private key found")
 	} else {
 		assert.NotEmpty(t, keyPath)
-	}
-}
-
-func TestFindAvailablePort(t *testing.T) {
-	port, err := findAvailablePort()
-	require.NoError(t, err)
-
-	assert.GreaterOrEqual(t, port, 2376)
-	assert.LessOrEqual(t, port, 2390)
-
-	listener, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
-	require.NoError(t, err)
-	if closeErr := listener.Close(); closeErr != nil {
-		t.Logf("Failed to close test listener: %v", closeErr)
 	}
 }

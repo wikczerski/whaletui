@@ -43,56 +43,24 @@ func TestRootCmdFlags(t *testing.T) {
 }
 
 func TestApplyFlagOverrides(t *testing.T) {
-	// Test flag override functionality
-	cfg := &config.Config{
-		DockerHost:      "unix:///var/run/docker.sock",
-		RemoteHost:      "",
-		RefreshInterval: 5,
-		LogLevel:        "INFO",
-		Theme:           "default",
-	}
+	originalRefresh, originalLevel, originalTheme := refresh, logLevel, theme
+	t.Cleanup(func() { refresh, logLevel, theme = originalRefresh, originalLevel, originalTheme })
+	cmd := &cobra.Command{}
+	cmd.Flags().IntVar(&refresh, "refresh", 5, "")
+	cmd.Flags().StringVar(&logLevel, "log-level", "INFO", "")
+	cmd.Flags().StringVar(&theme, "theme", "", "")
 
-	// Test refresh interval override
-	refresh = 15
-	applyFlagOverrides(cfg)
+	cfg := &config.Config{RefreshInterval: 15, LogLevel: "DEBUG", Theme: "dark"}
+	applyFlagOverrides(cmd, cfg)
 	assert.Equal(t, 15, cfg.RefreshInterval)
-
-	// Test log level override
-	logLevel = "DEBUG"
-	applyFlagOverrides(cfg)
 	assert.Equal(t, "DEBUG", cfg.LogLevel)
-
-	// Test theme override
-	theme = "dark"
-	applyFlagOverrides(cfg)
 	assert.Equal(t, "dark", cfg.Theme)
 
-	// Reset global variables
-	refresh = 5
-	logLevel = "INFO"
-	theme = ""
-}
-
-func TestSetLogLevel(t *testing.T) {
-	assert.NotPanics(t, func() {
-		setLogLevel("DEBUG")
-	})
-
-	assert.NotPanics(t, func() {
-		setLogLevel("WARN")
-	})
-
-	assert.NotPanics(t, func() {
-		setLogLevel("ERROR")
-	})
-
-	assert.NotPanics(t, func() {
-		setLogLevel("INFO")
-	})
-
-	assert.NotPanics(t, func() {
-		setLogLevel("INVALID")
-	})
+	assert.NoError(t, cmd.ParseFlags([]string{"--refresh", "5", "--log-level", "INFO", "--theme", "default"}))
+	applyFlagOverrides(cmd, cfg)
+	assert.Equal(t, 5, cfg.RefreshInterval)
+	assert.Equal(t, "INFO", cfg.LogLevel)
+	assert.Equal(t, "default", cfg.Theme)
 }
 
 func TestRootCmdSubcommands(t *testing.T) {
@@ -125,7 +93,7 @@ func TestConnectCommand(t *testing.T) {
 	portFlag := connectFlags.Lookup("port")
 	assert.NotNil(t, portFlag)
 	assert.Equal(t, "port", portFlag.Name)
-	assert.Equal(t, "2375", portFlag.DefValue)
+	assert.Equal(t, "0", portFlag.DefValue)
 }
 
 func TestRootCmdIntegration(t *testing.T) {
@@ -182,6 +150,25 @@ func TestIsDockerConnectionError(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			result := isDockerConnectionError(tt.err)
 			assert.Equal(t, tt.expected, result)
+		})
+	}
+}
+
+func TestConfigureRemoteConnection(t *testing.T) {
+	for _, tc := range []struct {
+		name, host, user, want string
+		port                   int
+	}{
+		{name: "direct TCP", host: "tcp://localhost:2375", want: "tcp://localhost:2375"},
+		{name: "SSH socket", host: "ssh://dev@example.com/run/user/1000/docker.sock", want: "ssh://dev@example.com/run/user/1000/docker.sock"},
+		{name: "SSH port", host: "example.com", user: "dev", port: 2222, want: "ssh://dev@example.com:2222"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.DefaultConfig()
+			assert.NoError(t, validateConnectParameters(tc.host, tc.user))
+			assert.NoError(t, configureRemoteConnection(cfg, tc.host, tc.user, tc.port))
+			assert.Equal(t, tc.want, cfg.RemoteHost)
+			assert.Equal(t, tc.want, cfg.DockerHost)
 		})
 	}
 }

@@ -62,24 +62,10 @@ var rootCmd = &cobra.Command{
 Whaletui is a terminal-based Docker management tool inspired by k9s,
 providing an intuitive and powerful interface for managing Docker containers,
 images, volumes, and networks with a modern, responsive TUI.`,
-	PersistentPreRun: func(_ *cobra.Command, _ []string) {
-		if logLevel != "INFO" {
-			cfg, err := config.Load()
-			if err != nil {
-				logger.SetLevelWithPath(logLevel, "")
-				return
-			}
-
-			logPath := cfg.LogFilePath
-			if logFilePath != "" {
-				logPath = logFilePath
-			}
-			logger.SetLevelWithPath(logLevel, logPath)
-		}
-	},
-	RunE:          runApp,
-	SilenceUsage:  true,
-	SilenceErrors: true,
+	PersistentPreRun: configureLogging,
+	RunE:             runApp,
+	SilenceUsage:     true,
+	SilenceErrors:    true,
 }
 
 // Execute adds all child commands to the root command and sets flags appropriately.
@@ -90,6 +76,7 @@ func Execute() {
 	err := rootCmd.Execute()
 	if err != nil {
 		logger.Error("Command execution failed", "error", err)
+		fmt.Fprintln(rootCmd.ErrOrStderr(), err)
 		logger.CloseLogFile()
 		os.Exit(1)
 	}
@@ -120,7 +107,7 @@ func addSubcommands() {
 }
 
 // runApp runs the main application with the provided configuration
-func runApp(_ *cobra.Command, _ []string) error {
+func runApp(cmd *cobra.Command, _ []string) error {
 	log := logger.GetLogger()
 
 	cfg, err := config.Load()
@@ -129,8 +116,8 @@ func runApp(_ *cobra.Command, _ []string) error {
 		return err
 	}
 
-	applyFlagOverrides(cfg)
-	setLogLevel(cfg.LogLevel)
+	applyFlagOverrides(cmd, cfg)
+	logger.SetLevelWithPath(cfg.LogLevel, cfg.LogFilePath)
 
 	logConnectionInfo(cfg, log)
 
@@ -197,34 +184,34 @@ func logConnectionInfo(cfg *config.Config, log *slog.Logger) {
 	}
 }
 
-// applyFlagOverrides applies command line flag values to the configuration
-func applyFlagOverrides(cfg *config.Config) {
-	if refresh != 5 {
+// applyFlagOverrides applies explicitly set command-line flags.
+func applyFlagOverrides(cmd *cobra.Command, cfg *config.Config) {
+	flags := cmd.Flags()
+	if flags.Changed("refresh") {
 		cfg.RefreshInterval = refresh
 	}
-
-	if logLevel != "INFO" {
+	if flags.Changed("log-level") {
 		cfg.LogLevel = logLevel
 	}
-
-	if logFilePath != "" {
+	if flags.Changed("log-file") {
 		cfg.LogFilePath = logFilePath
 	}
-
-	if theme != "" {
+	if flags.Changed("theme") {
 		cfg.Theme = theme
 	}
 }
 
-// setLogLevel sets the log level based on the configuration
-func setLogLevel(level string) {
-	cfg, err := config.Load()
-	if err != nil {
-		logger.SetLevelWithPath(level, "")
+// configureLogging applies logging flags for commands that do not start the dashboard.
+func configureLogging(cmd *cobra.Command, _ []string) {
+	if cmd.Parent() == nil || cmd.Name() == "connect" || !cmd.Flags().Changed("log-level") {
 		return
 	}
-
-	logger.SetLevelWithPath(level, cfg.LogFilePath)
+	cfg, err := config.Load()
+	if err != nil {
+		cfg = config.DefaultConfig()
+	}
+	applyFlagOverrides(cmd, cfg)
+	logger.SetLevelWithPath(cfg.LogLevel, cfg.LogFilePath)
 }
 
 // runThemeCommand handles theme-related commands

@@ -13,16 +13,25 @@ import (
 
 // Config represents the application configuration
 type Config struct {
-	LogLevel        string `json:"log_level"`
-	LogFilePath     string `json:"log_file_path,omitempty"`
-	DockerHost      string `json:"docker_host"`
-	Theme           string `json:"theme"`
-	RemoteHost      string `json:"remote_host,omitempty"`
-	RemoteUser      string `json:"remote_user,omitempty"`
-	SSHKeyPath      string `json:"ssh_key_path,omitempty"`
-	SSHPassword     string `json:"ssh_password,omitempty"`
-	RefreshInterval int    `json:"refresh_interval"`
-	RemotePort      int    `json:"remote_port,omitempty"`
+	LogLevel        string                       `json:"log_level"`
+	LogFilePath     string                       `json:"log_file_path,omitempty"`
+	DockerHost      string                       `json:"docker_host"`
+	Theme           string                       `json:"theme"`
+	RemoteHost      string                       `json:"remote_host,omitempty"`
+	RemoteUser      string                       `json:"remote_user,omitempty"`
+	SSHKeyPath      string                       `json:"ssh_key_path,omitempty"`
+	SSHPassword     string                       `json:"ssh_password,omitempty"`
+	RefreshInterval int                          `json:"refresh_interval"`
+	RemotePort      int                          `json:"remote_port,omitempty"`
+	SwarmNodes      map[string]SwarmNodeEndpoint `json:"swarm_nodes,omitempty"`
+}
+
+// SwarmNodeEndpoint configures an explicitly trusted Docker endpoint for a Swarm node ID.
+type SwarmNodeEndpoint struct {
+	Host       string `json:"host,omitempty"`
+	Context    string `json:"context,omitempty"`
+	TLSPath    string `json:"tls_path,omitempty"`
+	SSHKeyPath string `json:"ssh_key_path,omitempty"`
 }
 
 // DefaultConfig returns the default configuration

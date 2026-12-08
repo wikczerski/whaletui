@@ -132,13 +132,11 @@ func (s *containerService) GetActions() map[rune]string {
 		'r': "Restart",
 		'd': "Delete",
 		'a': "Attach",
+		'A': "Command Shell",
 		'l': "View Logs",
 		'i': "Inspect",
-		'n': "New",
+		'm': "Stats",
 		'e': "Exec",
-		'f': "Filter",
-		't': "Sort",
-		'h': "History",
 	}
 }
 
@@ -149,14 +147,17 @@ func (s *containerService) GetActionsString() string {
 		"<r> Restart\n" +
 		"<d> Delete\n" +
 		"<a> Attach\n" +
+		"<A> Command Shell\n" +
 		"<l> Logs\n" +
 		"<i> Inspect\n" +
+		"<m> Stats\n" +
 		"<n> New\n" +
 		"<e> Exec\n" +
 		"<f> Filter\n" +
 		"<t> Sort\n" +
 		"<h> History\n" +
 		"<enter> Details\n" +
+		"<up/down> Navigate\n<?> Help\n<f5> Refresh\n" +
 		"<:> Command"
 	return actions
 }

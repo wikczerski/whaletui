@@ -8,19 +8,28 @@ import (
 	"github.com/rivo/tview"
 	"github.com/wikczerski/whaletui/internal/config"
 	"github.com/wikczerski/whaletui/internal/domains/logs"
+	"github.com/wikczerski/whaletui/internal/ui/constants"
 	"github.com/wikczerski/whaletui/internal/ui/interfaces"
 )
 
 // Start starts the UI
 func (ui *UI) Start() error {
 	ui.log.Info("Starting TUI...")
+	defer ui.stopReads()
 	return ui.app.Run()
 }
 
 // Stop stops the UI
 func (ui *UI) Stop() {
+	ui.stopReads()
 	ui.cleanup()
 	ui.app.Stop()
+}
+
+// RequestStop schedules shutdown after the event loop starts.
+func (ui *UI) RequestStop() {
+	ui.stopReads()
+	ui.app.QueueEvent(ui.stopEvent)
 }
 
 // GetShutdownChan returns the shutdown channel
@@ -182,17 +191,25 @@ func (ui *UI) GetViewRegistry() any {
 
 // GetCurrentView returns the currently active view
 func (ui *UI) GetCurrentView() any {
+	if ui.inLogsMode {
+		return ui.logsView
+	}
+	if ui.inDetailsMode {
+		return nil
+	}
+	return ui.currentTable()
+}
+
+func (ui *UI) currentTable() any {
+	if ui.viewRegistry == nil {
+		return nil
+	}
 	// Get the current view name from the view registry
 	currentView := ui.viewRegistry.GetCurrent()
 	currentViewName := ""
 	if currentView != nil {
 		currentViewName = currentView.Name
 	}
-
-	ui.log.Info("GetCurrentView called",
-		"currentViewName", currentViewName,
-		"currentView", currentView,
-	)
 
 	switch currentViewName {
 	case "containers":
@@ -207,7 +224,9 @@ func (ui *UI) GetCurrentView() any {
 		return ui.logsView
 	case "shell":
 		return ui.shellView
-	case "swarmServices":
+	case constants.ViewSwarmTasks:
+		return ui.swarmTasksView
+	case constants.ViewSwarmServices:
 		return ui.swarmServicesView
 	case "swarmNodes":
 		return ui.swarmNodesView
@@ -236,8 +255,22 @@ func (ui *UI) ShowLogs(containerID, containerName string) {
 	ui.showLogs("container", containerID, containerName)
 }
 
-// ShowShell shows shell view for a container
+// ShowServiceLogs opens the shared log viewer for a Swarm service.
+func (ui *UI) ShowServiceLogs(serviceID, serviceName string) {
+	ui.showLogs("service", serviceID, serviceName)
+}
+
+// ShowShell attaches the terminal to the container's existing process.
 func (ui *UI) ShowShell(containerID, containerName string) {
+	ui.attachTerminal(containerID, containerName)
+}
+
+// ShowCommandShell opens the command-by-command runner for a container.
+func (ui *UI) ShowCommandShell(containerID, containerName string) {
+	if ui.GetContainerService() == nil {
+		ui.ShowError(errors.New("container command service not available"))
+		return
+	}
 	ui.createShellView(containerID, containerName)
 	ui.displayShellView(containerID, containerName)
 }
@@ -304,7 +337,21 @@ func (ui *UI) SetModalManager(modalManager interfaces.ModalManagerInterface) {
 	ui.modalManager = modalManager
 }
 
-// Refresh refreshes the UI
+// RefreshCurrentTable refreshes the visible resource table after a user action.
+func (ui *UI) RefreshCurrentTable() {
+	if !ui.inLogsMode && !ui.inDetailsMode && ui.shellView == nil {
+		ui.refreshCurrentView()
+	}
+}
+
+// QueueRefresh asks the event loop to refresh and coalesces outstanding ticks.
+func (ui *UI) QueueRefresh() {
+	if ui.ReadContext().Err() == nil && ui.refreshPending.CompareAndSwap(false, true) {
+		ui.app.QueueEvent(ui.refreshEvent)
+	}
+}
+
+// Refresh refreshes the UI on the event loop.
 func (ui *UI) Refresh() {
 	ui.log.Debug("Refreshing UI")
 
@@ -320,18 +367,20 @@ func (ui *UI) Refresh() {
 	// Ensure layout stability before refreshing
 	ui.ensureStableLayout()
 
-	// Only update components that actually need refreshing
-	// This prevents unnecessary terminal redraws that might cause empty lines
 	ui.updateStatusBar()
-
-	// Skip header updates during refresh cycles to prevent newlines from causing empty spaces
-	// Headers are only updated when switching views or showing details
-	// if ui.services != nil {
-	// 	ui.headerManager.UpdateAll()
-	// }
-
-	// Only refresh current view if it exists and has a refresh function
-	ui.refreshCurrentView()
+	if ui.statsView != nil {
+		ui.statsView.Refresh()
+		return
+	}
+	if ui.inLogsMode && ui.logsView != nil {
+		ui.logsView.Refresh()
+		return
+	}
+	if !ui.inDetailsMode && ui.CanDisplayReadResult() && !ui.isExecCommandInputActive() {
+		if view, ok := ui.currentTable().(interface{ RefreshIfIdle() }); ok {
+			view.RefreshIfIdle()
+		}
+	}
 }
 
 // CompleteInitialization completes the UI initialization after managers are set

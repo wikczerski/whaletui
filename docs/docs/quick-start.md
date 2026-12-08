@@ -87,8 +87,10 @@ With a container running, you can:
 | `:images` | Switch to Images view |
 | `:volumes` | Switch to Volumes view |
 | `:networks` | Switch to Networks view |
-| `:swarm` | Switch to Swarm Services view |
-| `:services` | Switch to Swarm Services view (alternative) |
+| `:services` | Switch to Swarm Services view |
+| `:compose` | List Docker Compose projects |
+| `:context` | List and switch Docker contexts |
+| `:docker` | Open the Docker workflow list |
 | `:nodes` | Switch to Swarm Nodes view |
 | `↑/↓` | Navigate items |
 | `Enter` | Select item or view details |
@@ -98,6 +100,7 @@ With a container running, you can:
 ### Global Actions
 | Key | Action |
 |-----|--------|
+| `F2` | Open the Docker workflow list |
 | `F5` | Refresh current view |
 | `?` | Show help |
 | `Ctrl+C` or `q` | Quit application |

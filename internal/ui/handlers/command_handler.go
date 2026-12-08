@@ -1,6 +1,8 @@
 package handlers
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"time"
 
@@ -9,12 +11,14 @@ import (
 	"github.com/wikczerski/whaletui/internal/config"
 	"github.com/wikczerski/whaletui/internal/ui/constants"
 	"github.com/wikczerski/whaletui/internal/ui/interfaces"
+	"github.com/wikczerski/whaletui/internal/ui/readtask"
 )
 
 // CommandHandler manages command mode functionality
 type CommandHandler struct {
 	*BaseInputHandler
-	errorTimer *time.Timer // Timer for clearing error messages
+	errorTimer   *time.Timer
+	messageIndex uint64
 }
 
 // NewCommandHandler creates a new command handler
@@ -40,10 +44,16 @@ func (ch *CommandHandler) Enter() {
 	ch.ShowInput()
 }
 
+// EnterWithText opens command mode with the cursor after the supplied text.
+func (ch *CommandHandler) EnterWithText(text string) {
+	ch.Enter()
+	ch.commandInput.SetText(text)
+}
+
 // Exit deactivates command mode
 func (ch *CommandHandler) Exit() {
 	ch.SetActive(false)
-	ch.ClearError()
+	ch.clearError()
 	ch.cleanupCommandInput()
 	ch.restoreFocus()
 }
@@ -53,7 +63,7 @@ func (ch *CommandHandler) HandleInput(key tcell.Key) {
 	switch key {
 	case tcell.KeyEnter:
 		command := ch.commandInput.GetText()
-		if ch.processCommand(command) {
+		if ch.processCommand(command) && ch.IsActive() {
 			ch.Exit()
 		}
 		// If processCommand returns false, don't exit - let the error message show
@@ -62,7 +72,9 @@ func (ch *CommandHandler) HandleInput(key tcell.Key) {
 		ch.Exit()
 	case tcell.KeyRune:
 		// User is typing - clear any error message
-		ch.ClearError()
+		if ch.errorTimer != nil {
+			ch.clearError()
+		}
 	}
 }
 
@@ -87,7 +99,7 @@ func (ch *CommandHandler) setupBasicStyling(themeManager *config.ThemeManager) {
 // setupAdvancedStyling sets up the advanced styling for the command input
 func (ch *CommandHandler) setupAdvancedStyling(themeManager *config.ThemeManager) {
 	ch.commandInput.SetTitle(" Command Mode ")
-	placeholder := "Type view name (containers, images, volumes, networks, swarm services, swarm nodes)"
+	placeholder := "Type a view name or docker for workflows"
 	ch.commandInput.SetPlaceholder(placeholder)
 	ch.commandInput.SetTitleColor(themeManager.GetCommandModeTitleColor())
 	ch.commandInput.SetBackgroundColor(themeManager.GetCommandModeBackgroundColor())
@@ -98,6 +110,15 @@ func (ch *CommandHandler) setupAdvancedStyling(themeManager *config.ThemeManager
 func (ch *CommandHandler) setupBehavior() {
 	ch.commandInput.SetDoneFunc(ch.HandleInput)
 	ch.commandInput.SetAutocompleteFunc(ch.getAutocomplete)
+	ch.commandInput.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
+		if ch.errorTimer != nil {
+			switch event.Key() {
+			case tcell.KeyRune, tcell.KeyBackspace, tcell.KeyBackspace2, tcell.KeyDelete:
+				ch.clearError()
+			}
+		}
+		return event
+	})
 }
 
 // hideCommandInput makes the command input completely invisible
@@ -149,6 +170,21 @@ func (ch *CommandHandler) isEmptyCommand(command string) bool {
 
 // processCommandTypes processes different types of commands
 func (ch *CommandHandler) processCommandTypes(command string) bool {
+	command = strings.TrimSpace(command)
+	name, arguments, _ := strings.Cut(command, " ")
+	switch name {
+	case "pull":
+		return ch.pullImage(strings.TrimSpace(arguments))
+	case "create":
+		return ch.createResource(arguments)
+	case "swarm":
+		if strings.TrimSpace(arguments) == "" {
+			return ch.handleViewSwitchCommand("services")
+		}
+		return ch.workflowCommand(name, arguments)
+	case "docker", "container", "compose", "network", "volume", "image", "engine", "context":
+		return ch.workflowCommand(name, arguments)
+	}
 	if ch.handleViewSwitchCommand(command) {
 		return true
 	}
@@ -159,6 +195,53 @@ func (ch *CommandHandler) processCommandTypes(command string) bool {
 
 	ch.handleUnknownCommand(command)
 	return false
+}
+
+func (ch *CommandHandler) pullImage(input string) bool {
+	args := strings.Fields(input)
+	anonymous := len(args) > 0 && args[0] == "--anonymous"
+	if anonymous {
+		args = args[1:]
+	}
+	if len(args) != 1 || strings.HasPrefix(args[0], "-") {
+		ch.showCommandError("Usage: pull [--anonymous] <image[:tag]>")
+		return false
+	}
+	services := ch.ui.GetServices()
+	if services == nil {
+		ch.ui.ShowError(errors.New("image pull service not available"))
+		return true
+	}
+	pull := imagePullFunc(services.GetImageService(), anonymous)
+	if pull == nil {
+		ch.ui.ShowError(errors.New("image pull service not available"))
+		return true
+	}
+	reference := args[0]
+	executor := NewOperationExecutor(ch.ui)
+	executor.Execute(func() error {
+		ctx, cancel := context.WithTimeout(executor.Context(), 30*time.Minute)
+		defer cancel()
+		return pull(ctx, reference)
+	}, func() { ch.showResourceResult("Pulled " + reference) })
+	return true
+}
+
+func imagePullFunc(service interfaces.ImageService, anonymous bool) func(context.Context, string) error {
+	if anonymous {
+		if puller, ok := service.(interface {
+			PullImageAnonymous(context.Context, string) error
+		}); ok {
+			return puller.PullImageAnonymous
+		}
+		return nil
+	}
+	if puller, ok := service.(interface {
+		PullImage(context.Context, string) error
+	}); ok {
+		return puller.PullImage
+	}
+	return nil
 }
 
 // handleViewSwitchCommand handles view switching commands
@@ -229,76 +312,33 @@ func (ch *CommandHandler) handleUnknownCommand(_ string) {
 
 // showCommandError displays an error message in the command input with red text
 func (ch *CommandHandler) showCommandError(message string) {
-	if ch.commandInput == nil {
-		return
-	}
-
-	// Cancel any existing timer
-	if ch.errorTimer != nil {
-		ch.errorTimer.Stop()
-	}
-
-	// Get theme manager for styling
-	themeManager := ch.ui.GetThemeManager()
-
-	// Store original theme color
-	originalTextColor := themeManager.GetCommandModeTextColor()
-
-	// Set error message with red text
-	ch.commandInput.SetText(message)
-	ch.commandInput.SetFieldTextColor(tcell.ColorRed)
-
-	// Set up a timer to clear the error message after 3 seconds
-	ch.errorTimer = time.AfterFunc(3*time.Second, func() {
-		// Use the UI's app to schedule the update on the main thread
-		if ch.isActive && ch.commandInput != nil {
-			app, ok := ch.ui.GetApp().(*tview.Application)
-			if !ok {
-				return
-			}
-			app.QueueUpdateDraw(func() {
-				if ch.isActive && ch.commandInput != nil {
-					ch.commandInput.SetText("")
-					ch.commandInput.SetFieldTextColor(originalTextColor)
-				}
-			})
-		}
-	})
+	ch.showCommandMessage(message, tcell.ColorRed, 3*time.Second)
 }
 
 // showCommandSuccess displays a success message in the command input with green text
 func (ch *CommandHandler) showCommandSuccess(message string) {
+	ch.showCommandMessage(message, tcell.ColorGreen, 2*time.Second)
+}
+
+func (ch *CommandHandler) showCommandMessage(message string, color tcell.Color, duration time.Duration) {
 	if ch.commandInput == nil {
 		return
 	}
-
-	// Cancel any existing timer
 	if ch.errorTimer != nil {
 		ch.errorTimer.Stop()
 	}
-
-	// Get theme manager for styling
-	themeManager := ch.ui.GetThemeManager()
-
-	// Store original theme color
-	originalTextColor := themeManager.GetCommandModeTextColor()
-
-	// Set success message with green text
+	originalTextColor := ch.ui.GetThemeManager().GetCommandModeTextColor()
+	ch.messageIndex++
+	index := ch.messageIndex
 	ch.commandInput.SetText(message)
-	ch.commandInput.SetFieldTextColor(tcell.ColorGreen)
-
-	// Set up a timer to clear the success message after 2 seconds
-	ch.errorTimer = time.AfterFunc(2*time.Second, func() {
-		// Use the UI's app to schedule the update on the main thread
-		if ch.isActive && ch.commandInput != nil {
-			app, ok := ch.ui.GetApp().(*tview.Application)
-			if !ok {
-				return
-			}
-			app.QueueUpdateDraw(func() {
-				if ch.isActive && ch.commandInput != nil {
+	ch.commandInput.SetFieldTextColor(color)
+	ch.errorTimer = time.AfterFunc(duration, func() {
+		if dispatcher, ok := ch.ui.(readtask.Dispatcher); ok {
+			dispatcher.QueueReadResult(func() {
+				if ch.isActive && ch.messageIndex == index {
 					ch.commandInput.SetText("")
 					ch.commandInput.SetFieldTextColor(originalTextColor)
+					ch.errorTimer = nil
 				}
 			})
 		}
@@ -307,6 +347,7 @@ func (ch *CommandHandler) showCommandSuccess(message string) {
 
 // clearError clears any displayed error message immediately
 func (ch *CommandHandler) clearError() {
+	ch.messageIndex++
 	if ch.errorTimer != nil {
 		ch.errorTimer.Stop()
 		ch.errorTimer = nil
@@ -325,6 +366,8 @@ func (ch *CommandHandler) getAutocomplete(currentText string) []string {
 		"containers", "images", "volumes", "networks",
 		"services", "nodes",
 		"quit", "q", "exit", "reload", "r",
+		"create", "create container", "create volume", "create network", "pull",
+		"docker", "container", "compose", "swarm", "network", "volume", "image", "engine", "context",
 	}
 
 	var matches []string
@@ -332,6 +375,9 @@ func (ch *CommandHandler) getAutocomplete(currentText string) []string {
 		if strings.HasPrefix(strings.ToLower(suggestion), strings.ToLower(currentText)) {
 			matches = append(matches, suggestion)
 		}
+	}
+	if len(matches) == 1 && strings.EqualFold(matches[0], currentText) {
+		return nil
 	}
 	return matches
 }

@@ -20,6 +20,7 @@ type ServicesView struct {
 	modalManager  interfaces.ModalManagerInterface
 	headerManager interfaces.HeaderManagerInterface
 	log           *slog.Logger
+	mutation      mutation
 }
 
 // NewServicesView creates a new swarm services view
@@ -48,43 +49,15 @@ func NewServicesView(
 	return view
 }
 
-// handleInspect handles service inspection
-func (v *ServicesView) handleInspect(ctx context.Context) (any, error) {
-	selectedService := v.GetSelectedItem()
-	if err := v.presenter.ValidateService(selectedService); err != nil {
-		v.GetUI().ShowError(err)
-		return v, err
-	}
-
-	serviceInfo, err := v.presenter.InspectService(ctx, selectedService.ID)
-	if err != nil {
-		errorMsg := v.presenter.FormatInspectError(selectedService.Name, err)
-		v.GetUI().ShowError(fmt.Errorf("%s", errorMsg))
-		return v, err
-	}
-
-	infoText := v.presenter.FormatServiceInfo(selectedService, serviceInfo)
-	v.GetUI().ShowInfo(infoText)
-	return v, nil
-}
-
-// handleScale handles service scaling
-func (v *ServicesView) handleScale(ctx context.Context) (any, error) {
-	selectedService := v.GetSelectedItem()
-	if err := v.presenter.ValidateService(selectedService); err != nil {
-		v.GetUI().ShowError(err)
-		return v, err
-	}
-
-	currentReplicas, err := v.presenter.GetCurrentReplicas(ctx, selectedService.ID)
-	if err != nil {
-		v.GetUI().ShowError(fmt.Errorf("failed to get service info for '%s': %v",
-			selectedService.Name, err))
-		currentReplicas = 1
-	}
-
-	v.showScaleModal(ctx, selectedService, currentReplicas)
-	return v, nil
+// handleScale loads the configured replica count before opening the scale form.
+func (v *ServicesView) handleScale(service *shared.SwarmService) {
+	v.ReadDetails(func(ctx context.Context) (func(), error) {
+		replicas, err := v.presenter.GetCurrentReplicas(ctx, service.ID)
+		if err != nil {
+			return nil, fmt.Errorf("failed to get service info for %q: %w", service.Name, err)
+		}
+		return func() { v.showScaleModal(context.Background(), service, replicas) }, nil
+	})
 }
 
 // showScaleModal shows the scale modal for the service
@@ -109,12 +82,15 @@ func (v *ServicesView) handleServiceScaling(
 		return
 	}
 
-	err := v.presenter.ScaleService(ctx, selectedService.ID, uint64(newReplicas))
-	if err != nil {
-		v.handleScaleError(ctx, selectedService, newReplicas, err)
-	} else {
-		v.Refresh()
-	}
+	v.mutation.run(v.GetUI(), func(operationCtx context.Context) error {
+		return v.presenter.ScaleService(operationCtx, selectedService.ID, uint64(newReplicas))
+	}, func(err error) {
+		if err != nil {
+			v.handleScaleError(ctx, selectedService, newReplicas, err)
+		} else {
+			v.Refresh()
+		}
+	})
 }
 
 // handleScaleError handles scaling errors with advanced recovery options
@@ -186,13 +162,10 @@ func (v *ServicesView) executeScaleFallback(
 		return
 	}
 
-	result, err := v.presenter.ExecuteScaleFallback(ctx, service, fallbackOption)
-	if err != nil {
-		v.GetUI().ShowError(err)
-		return
-	}
-
-	v.GetUI().ShowInfo(result)
+	v.ReadDetails(func(ctx context.Context) (func(), error) {
+		result, err := v.presenter.ExecuteScaleFallback(ctx, service, fallbackOption)
+		return func() { v.GetUI().ShowInfo(result) }, err
+	})
 }
 
 // handleTryDifferentReplicaCount handles the "Try Different Replica Count" fallback option
@@ -200,20 +173,21 @@ func (v *ServicesView) handleTryDifferentReplicaCount(
 	ctx context.Context,
 	service *shared.SwarmService,
 ) {
-	currentReplicas, err := v.presenter.GetCurrentReplicas(ctx, service.ID)
-	if err != nil {
-		v.GetUI().ShowError(fmt.Errorf("failed to get service info: %v", err))
-		return
-	}
-
-	v.GetUI().ShowServiceScaleModal(service.Name, currentReplicas, func(differentReplicas int) {
-		v.handleDifferentReplicaCount(ctx, service, differentReplicas)
+	v.ReadDetails(func(readCtx context.Context) (func(), error) {
+		currentReplicas, err := v.presenter.GetCurrentReplicas(readCtx, service.ID)
+		if err != nil {
+			return nil, err
+		}
+		return func() {
+			v.GetUI().ShowServiceScaleModal(service.Name, currentReplicas, func(differentReplicas int) {
+				v.handleDifferentReplicaCount(service, differentReplicas)
+			})
+		}, nil
 	})
 }
 
 // handleDifferentReplicaCount handles scaling to a different replica count
 func (v *ServicesView) handleDifferentReplicaCount(
-	ctx context.Context,
 	service *shared.SwarmService,
 	differentReplicas int,
 ) {
@@ -222,75 +196,61 @@ func (v *ServicesView) handleDifferentReplicaCount(
 		return
 	}
 
-	err := v.presenter.ScaleService(ctx, service.ID, uint64(differentReplicas))
-	if err != nil {
-		v.GetUI().
-			ShowError(fmt.Errorf("failed to scale service to %d replicas: %v", differentReplicas, err))
-	} else {
+	v.mutation.run(v.GetUI(), func(ctx context.Context) error {
+		return v.presenter.ScaleService(ctx, service.ID, uint64(differentReplicas))
+	}, func(err error) {
+		if err != nil {
+			v.GetUI().ShowError(fmt.Errorf("failed to scale service to %d replicas: %w", differentReplicas, err))
+			return
+		}
 		v.GetUI().ShowInfo(fmt.Sprintf("Service '%s' successfully scaled to %d replicas",
 			service.Name, differentReplicas))
 		v.Refresh()
-	}
-}
-
-// handleRemove handles service removal
-func (v *ServicesView) handleRemove(ctx context.Context) (any, error) {
-	selectedService := v.GetSelectedItem()
-	if err := v.presenter.ValidateService(selectedService); err != nil {
-		v.GetUI().ShowError(err)
-		return v, err
-	}
-
-	v.showRemoveConfirmation(ctx, selectedService)
-	return v, nil
+	})
 }
 
 // showRemoveConfirmation shows the remove confirmation dialog
 func (v *ServicesView) showRemoveConfirmation(
-	ctx context.Context,
 	selectedService *shared.SwarmService,
 ) {
 	message := v.presenter.BuildRemoveConfirmationMessage(selectedService)
 	v.GetUI().ShowConfirm(message, func(confirmed bool) {
 		if confirmed {
-			v.executeServiceRemoval(ctx, selectedService)
+			v.executeServiceRemoval(selectedService)
 		}
 	})
 }
 
 // executeServiceRemoval executes the actual service removal
 func (v *ServicesView) executeServiceRemoval(
-	ctx context.Context,
 	selectedService *shared.SwarmService,
 ) {
-	err := v.presenter.RemoveService(ctx, selectedService.ID)
-	if err != nil {
-		errorMsg := v.presenter.FormatRemoveError(selectedService.Name, err)
-		v.GetUI().ShowError(fmt.Errorf("%s", errorMsg))
-	} else {
+	v.mutation.run(v.GetUI(), func(ctx context.Context) error {
+		return v.presenter.RemoveService(ctx, selectedService.ID)
+	}, func(err error) {
+		if err != nil {
+			errorMsg := v.presenter.FormatRemoveError(selectedService.Name, err)
+			v.GetUI().ShowError(fmt.Errorf("%s", errorMsg))
+			return
+		}
 		v.GetUI().ShowInfo(fmt.Sprintf("Service '%s' successfully removed", selectedService.Name))
 		v.Refresh()
-	}
+	})
 }
 
-// handleLogs handles service logs viewing
-func (v *ServicesView) handleLogs(ctx context.Context) (any, error) {
-	selectedService := v.GetSelectedItem()
-	if err := v.presenter.ValidateService(selectedService); err != nil {
-		v.GetUI().ShowError(err)
-		return v, err
+// handleLogs displays logs through the shared log viewer when available.
+func (v *ServicesView) handleLogs(service *shared.SwarmService) {
+	if dashboard, ok := v.GetUI().(interface{ ShowServiceLogs(string, string) }); ok {
+		dashboard.ShowServiceLogs(service.ID, service.Name)
+		return
 	}
-
-	logs, err := v.presenter.GetServiceLogs(ctx, selectedService.ID)
-	if err != nil {
-		errorMsg := v.presenter.FormatLogsError(selectedService.Name, err)
-		v.GetUI().ShowError(fmt.Errorf("%s", errorMsg))
-		return v, err
-	}
-
-	logText := v.presenter.FormatServiceLogs(selectedService.Name, logs)
-	v.GetUI().ShowInfo(logText)
-	return v, nil
+	v.ReadDetails(func(ctx context.Context) (func(), error) {
+		logs, err := v.presenter.GetServiceLogs(ctx, service.ID)
+		if err != nil {
+			return nil, fmt.Errorf("%s", v.presenter.FormatLogsError(service.Name, err))
+		}
+		return func() { v.GetUI().ShowInfo(v.presenter.FormatServiceLogs(service.Name, logs)) }, nil
+	})
 }
 
 // setupCallbacks sets up the callbacks for the base view
@@ -310,29 +270,28 @@ func (v *ServicesView) setupBasicCallbacks() {
 // setupActionCallbacks sets up the action-related callbacks
 func (v *ServicesView) setupActionCallbacks() {
 	v.HandleKeyPress = func(key rune, s shared.SwarmService) { v.handleAction(key, &s) }
+	v.ShowDetailsCallback = func(s shared.SwarmService) { v.InspectItem(s, v.presenter.InspectService) }
 	v.GetActions = v.getActions
 }
 
 // handleAction handles action key presses for swarm services
 func (v *ServicesView) handleAction(key rune, service *shared.SwarmService) {
-	ctx := context.Background()
-
+	if err := v.presenter.ValidateService(service); err != nil {
+		v.GetUI().ShowError(err)
+		return
+	}
 	switch key {
 	case 'i':
-		if _, err := v.handleInspect(ctx); err != nil {
-			v.log.Error("Failed to handle inspect action", "error", err)
-		}
+		v.InspectItem(*service, v.presenter.InspectService)
 	case 's':
-		if _, err := v.handleScale(ctx); err != nil {
-			v.log.Error("Failed to handle scale action", "error", err)
-		}
+		v.handleScale(service)
 	case 'r':
-		if _, err := v.handleRemove(ctx); err != nil {
-			v.log.Error("Failed to handle remove action", "error", err)
-		}
+		v.showRemoveConfirmation(service)
 	case 'l':
-		if _, err := v.handleLogs(ctx); err != nil {
-			v.log.Error("Failed to handle logs action", "error", err)
+		v.handleLogs(service)
+	case 't':
+		if dashboard, ok := v.GetUI().(interface{ ShowSwarmServiceTasks(string, string) }); ok {
+			dashboard.ShowSwarmServiceTasks(service.ID, service.Name)
 		}
 	case 'f':
 		v.Refresh()
@@ -388,6 +347,7 @@ func (v *ServicesView) getActions() map[rune]string {
 		's': "Scale",
 		'r': "Remove",
 		'l': "Logs",
+		't': "Tasks",
 		'f': "Refresh",
 	}
 }

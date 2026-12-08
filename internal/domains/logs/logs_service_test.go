@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	sharedmocks "github.com/wikczerski/whaletui/internal/mocks/shared"
+	"github.com/wikczerski/whaletui/internal/shared/interfaces"
 )
 
 func TestNewLogsService(t *testing.T) {
@@ -89,4 +90,31 @@ func TestLogsService_GetLogs_Service(t *testing.T) {
 
 	assert.NoError(t, err)
 	assert.Equal(t, "service logs", logs)
+}
+
+type taskLogFixture struct {
+	interfaces.SwarmServiceService
+	logs func(context.Context, string) (string, error)
+}
+
+func (s taskLogFixture) GetTaskLogs(ctx context.Context, id string) (string, error) {
+	return s.logs(ctx, id)
+}
+
+func TestLogsService_GetLogs_Task(t *testing.T) {
+	ctx := context.Background()
+	service := NewLogsService(nil, taskLogFixture{
+		logs: func(gotCtx context.Context, id string) (string, error) {
+			assert.Equal(t, ctx, gotCtx)
+			assert.Equal(t, "worker-task", id)
+			return "worker task output", nil
+		},
+	})
+	output, err := service.GetLogs(ctx, "task", "worker-task")
+	assert.NoError(t, err)
+	assert.Equal(t, "worker task output", output)
+
+	service = NewLogsService(nil, nil)
+	_, err = service.GetLogs(ctx, "task", "worker-task")
+	assert.ErrorContains(t, err, "Swarm task logs service not available")
 }

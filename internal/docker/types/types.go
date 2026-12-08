@@ -14,6 +14,19 @@ type Container struct {
 	Size    string
 }
 
+// SwarmTask is a service replica and its backing container, when Docker has created one.
+type SwarmTask struct {
+	ID, ServiceID, ContainerID, ContainerName string
+	NodeID, NodeName, NodeAddress             string
+	Image, Name, State, DesiredState          string
+	Message, Error                            string
+	Slot                                      int
+	Created                                   time.Time
+	ExitCode                                  *int
+	OnConnectedNode                           bool
+	OnConnectedEngine                         bool
+}
+
 // Image represents a Docker image
 type Image struct {
 	Created    time.Time

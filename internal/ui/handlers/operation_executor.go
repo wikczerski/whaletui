@@ -22,6 +22,14 @@ func NewOperationExecutor(ui interfaces.UIInterface) *OperationExecutor {
 	}
 }
 
+// Context is canceled when the dashboard stops.
+func (oe *OperationExecutor) Context() context.Context {
+	if dashboard, ok := oe.ui.(interface{ ReadContext() context.Context }); ok {
+		return dashboard.ReadContext()
+	}
+	return context.Background()
+}
+
 // Execute runs an operation asynchronously with error handling and refresh
 func (oe *OperationExecutor) Execute(operation func() error, onRefresh func()) {
 	go func() {
@@ -30,7 +38,13 @@ func (oe *OperationExecutor) Execute(operation func() error, onRefresh func()) {
 			return
 		}
 
-		time.Sleep(oe.refreshDelay)
+		timer := time.NewTimer(oe.refreshDelay)
+		defer timer.Stop()
+		select {
+		case <-timer.C:
+		case <-oe.Context().Done():
+			return
+		}
 		oe.handleOperationSuccess(onRefresh)
 	}()
 }
@@ -57,7 +71,7 @@ func (oe *OperationExecutor) DeleteOperation(
 ) {
 	message := "Delete " + resourceType + " " + resourceName + "?"
 	operation := func() error {
-		return deleteFunc(context.Background(), resourceID, true)
+		return deleteFunc(oe.Context(), resourceID, true)
 	}
 	oe.ExecuteWithConfirmation(message, operation, onRefresh)
 }
@@ -69,7 +83,7 @@ func (oe *OperationExecutor) StartOperation(
 	onRefresh func(),
 ) {
 	operation := func() error {
-		return startFunc(context.Background(), resourceID)
+		return startFunc(oe.Context(), resourceID)
 	}
 	oe.Execute(operation, onRefresh)
 }
@@ -82,7 +96,7 @@ func (oe *OperationExecutor) StopOperation(
 ) {
 	operation := func() error {
 		timeout := 10 * time.Second
-		return stopFunc(context.Background(), resourceID, &timeout)
+		return stopFunc(oe.Context(), resourceID, &timeout)
 	}
 	oe.Execute(operation, onRefresh)
 }
@@ -95,31 +109,31 @@ func (oe *OperationExecutor) RestartOperation(
 ) {
 	operation := func() error {
 		timeout := 10 * time.Second
-		return restartFunc(context.Background(), resourceID, &timeout)
+		return restartFunc(oe.Context(), resourceID, &timeout)
 	}
 	oe.Execute(operation, onRefresh)
 }
 
 // handleOperationError handles operation errors by showing them in the UI
 func (oe *OperationExecutor) handleOperationError(err error) {
-	app, ok := oe.ui.GetApp().(*tview.Application)
-	if !ok {
-		return
-	}
-	app.QueueUpdateDraw(func() {
+	oe.queueResult(func() {
 		oe.ui.ShowError(err)
 	})
 }
 
 // handleOperationSuccess handles successful operations by refreshing the UI
 func (oe *OperationExecutor) handleOperationSuccess(onRefresh func()) {
-	app, ok := oe.ui.GetApp().(*tview.Application)
-	if !ok {
+	if onRefresh != nil {
+		oe.queueResult(onRefresh)
+	}
+}
+
+func (oe *OperationExecutor) queueResult(result func()) {
+	if dashboard, ok := oe.ui.(interface{ QueueReadResult(func()) }); ok {
+		dashboard.QueueReadResult(result)
 		return
 	}
-	app.QueueUpdateDraw(func() {
-		if onRefresh != nil {
-			onRefresh()
-		}
-	})
+	if app, ok := oe.ui.GetApp().(*tview.Application); ok {
+		app.QueueUpdateDraw(result)
+	}
 }

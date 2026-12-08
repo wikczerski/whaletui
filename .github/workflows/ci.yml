@@ -39,7 +39,6 @@ jobs:
         run: |
           echo "Verifying Go modules..."
           go mod verify
-          go list -m all | head -10
           echo "Go modules verified successfully"
 
       - name: Verify Go environment

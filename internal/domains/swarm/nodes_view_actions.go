@@ -8,19 +8,16 @@ import (
 	"github.com/wikczerski/whaletui/internal/shared"
 )
 
-// handleAction handles action key presses for swarm nodes
-func (v *NodesView) handleAction(key rune, _ *shared.SwarmNode) {
+// handleAction handles action key presses for swarm nodes.
+func (v *NodesView) handleAction(key rune, node *shared.SwarmNode) {
 	ctx := context.Background()
-
 	switch key {
 	case 'i':
-		v.handleInspectAction(ctx)
+		v.InspectItem(*node, v.nodeService.InspectNode)
 	case 'a':
-		v.handleUpdateAvailabilityAction(ctx)
+		v.handleUpdateAvailabilityAction(ctx, node)
 	case 'r':
-		if _, err := v.handleRemove(ctx); err != nil {
-			v.log.Error("Failed to handle remove action", "error", err)
-		}
+		v.handleRemove(node)
 	case 'f':
 		v.Refresh()
 	default:
@@ -28,24 +25,8 @@ func (v *NodesView) handleAction(key rune, _ *shared.SwarmNode) {
 	}
 }
 
-// handleInspectAction handles the inspect action
-func (v *NodesView) handleInspectAction(ctx context.Context) {
-	selectedNode := v.GetSelectedItem()
-	if selectedNode == nil {
-		v.log.Warn("No node selected for inspection")
-		return
-	}
-	v.inspectNode(ctx, selectedNode)
-}
-
-// handleUpdateAvailabilityAction handles the update availability action
-func (v *NodesView) handleUpdateAvailabilityAction(ctx context.Context) {
-	selectedNode := v.GetSelectedItem()
-	if selectedNode == nil {
-		v.log.Warn("No node selected for availability update")
-		return
-	}
-
+// handleUpdateAvailabilityAction handles the update availability action.
+func (v *NodesView) handleUpdateAvailabilityAction(ctx context.Context, selectedNode *shared.SwarmNode) {
 	nodeService := v.GetUI().GetSwarmNodeService()
 	if nodeService == nil {
 		v.log.Warn("Swarm node service not available")
@@ -61,29 +42,14 @@ func (v *NodesView) handleUpdateAvailabilityAction(ctx context.Context) {
 	v.showAvailabilityUpdateModal(ctx, selectedNode, swarmNodeService)
 }
 
-// inspectNode performs node inspection and shows details
-func (v *NodesView) inspectNode(ctx context.Context, node *shared.SwarmNode) {
-	nodeInfo, err := v.nodeService.InspectNode(ctx, node.ID)
-	v.ShowItemDetails(*node, nodeInfo, err)
-}
-
-// handleRemove handles node removal
-func (v *NodesView) handleRemove(ctx context.Context) (any, error) {
-	// Get the currently selected node
-	selectedNode := v.GetSelectedItem()
-	if selectedNode == nil {
-		return v, fmt.Errorf("no node selected")
-	}
-
-	// Show confirmation dialog with more detailed information
-	message := v.buildRemoveNodeConfirmationMessage(selectedNode)
+// handleRemove confirms removal of the node selected when the action began.
+func (v *NodesView) handleRemove(node *shared.SwarmNode) {
+	message := v.buildRemoveNodeConfirmationMessage(node)
 	v.GetUI().ShowConfirm(message, func(confirmed bool) {
 		if confirmed {
-			v.performNodeRemoval(ctx, selectedNode)
+			v.performNodeRemoval(node)
 		}
 	})
-
-	return v, nil
 }
 
 // buildRemoveNodeConfirmationMessage builds the confirmation message for node removal
@@ -108,7 +74,7 @@ func (v *NodesView) buildRemoveNodeConfirmationMessage(selectedNode *shared.Swar
 }
 
 // performNodeRemoval performs the actual node removal operation
-func (v *NodesView) performNodeRemoval(ctx context.Context, selectedNode *shared.SwarmNode) {
+func (v *NodesView) performNodeRemoval(selectedNode *shared.SwarmNode) {
 	// Get the node service to access removal functionality
 	nodeService := v.GetUI().GetSwarmNodeService()
 	if nodeService == nil {
@@ -119,12 +85,15 @@ func (v *NodesView) performNodeRemoval(ctx context.Context, selectedNode *shared
 	// Cast to the correct type
 	if swarmNodeService, ok := nodeService.(*NodeService); ok {
 		// Remove the node (force removal)
-		err := swarmNodeService.RemoveNode(ctx, selectedNode.ID, true)
-		if err != nil {
-			v.handleNodeRemovalError(selectedNode, err)
-		} else {
-			v.handleNodeRemovalSuccess(selectedNode)
-		}
+		v.mutation.run(v.GetUI(), func(ctx context.Context) error {
+			return swarmNodeService.RemoveNode(ctx, selectedNode.ID, true)
+		}, func(err error) {
+			if err != nil {
+				v.handleNodeRemovalError(selectedNode, err)
+			} else {
+				v.handleNodeRemovalSuccess(selectedNode)
+			}
+		})
 	}
 }
 
@@ -169,12 +138,15 @@ func (v *NodesView) handleAvailabilityUpdate(
 	newAvailability string,
 	swarmNodeService *NodeService,
 ) {
-	err := swarmNodeService.UpdateNodeAvailability(ctx, selectedNode.ID, newAvailability)
-	if err != nil {
-		v.handleAvailabilityUpdateError(ctx, selectedNode, newAvailability, err, swarmNodeService)
-	} else {
-		v.Refresh()
-	}
+	v.mutation.run(v.GetUI(), func(operationCtx context.Context) error {
+		return swarmNodeService.UpdateNodeAvailability(operationCtx, selectedNode.ID, newAvailability)
+	}, func(err error) {
+		if err != nil {
+			v.handleAvailabilityUpdateError(ctx, selectedNode, newAvailability, err, swarmNodeService)
+		} else {
+			v.Refresh()
+		}
+	})
 }
 
 // handleAvailabilityUpdateError handles availability update errors
@@ -262,42 +234,33 @@ func (v *NodesView) executeAvailabilityFallback(
 ) {
 	switch fallbackOption {
 	case "Check Node Status":
-		v.handleCheckNodeStatus(ctx, node, swarmNodeService)
+		v.handleCheckNodeStatus(node, swarmNodeService)
 	case "View Node Details":
-		v.handleViewNodeDetails(ctx, node, swarmNodeService)
+		v.InspectItem(*node, swarmNodeService.InspectNode)
 	case "Try Different Availability":
 		v.handleTryDifferentAvailability(ctx, node, swarmNodeService)
 	}
 }
 
-// handleCheckNodeStatus handles checking node status
-func (v *NodesView) handleCheckNodeStatus(ctx context.Context, node *shared.SwarmNode, swarmNodeService *NodeService) {
-	nodeInfo, err := swarmNodeService.InspectNode(ctx, node.ID)
-	if err != nil {
-		v.GetUI().ShowError(err)
-		return
-	}
-	v.GetUI().ShowInfo(fmt.Sprintf("Node %s: %v", node.Hostname, nodeInfo["Status"]))
-}
-
-// handleViewNodeDetails handles viewing node details
-func (v *NodesView) handleViewNodeDetails(ctx context.Context, node *shared.SwarmNode, swarmNodeService *NodeService) {
-	nodeInfo, err := swarmNodeService.InspectNode(ctx, node.ID)
-	if err != nil {
-		v.GetUI().ShowError(err)
-		return
-	}
-	v.GetUI().ShowInfo(fmt.Sprintf("Details for %s: %v", node.Hostname, nodeInfo))
+// handleCheckNodeStatus shows the latest node status.
+func (v *NodesView) handleCheckNodeStatus(node *shared.SwarmNode, swarmNodeService *NodeService) {
+	v.ReadDetails(func(ctx context.Context) (func(), error) {
+		nodeInfo, err := swarmNodeService.InspectNode(ctx, node.ID)
+		return func() { v.GetUI().ShowInfo(fmt.Sprintf("Node %s: %v", node.Hostname, nodeInfo["Status"])) }, err
+	})
 }
 
 // handleTryDifferentAvailability handles trying different availability
 func (v *NodesView) handleTryDifferentAvailability(ctx context.Context, node *shared.SwarmNode, swarmNodeService *NodeService) {
 	v.GetUI().ShowNodeAvailabilityModal(node.Hostname, node.Availability, func(availability string) {
-		err := swarmNodeService.UpdateNodeAvailability(ctx, node.ID, availability)
-		if err != nil {
-			v.GetUI().ShowError(err)
-		} else {
-			v.Refresh()
-		}
+		v.mutation.run(v.GetUI(), func(ctx context.Context) error {
+			return swarmNodeService.UpdateNodeAvailability(ctx, node.ID, availability)
+		}, func(err error) {
+			if err != nil {
+				v.GetUI().ShowError(err)
+			} else {
+				v.Refresh()
+			}
+		})
 	})
 }

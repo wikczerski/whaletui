@@ -294,6 +294,11 @@ func (ah *ActionHandlers) handleContainerAccessAction(
 	case 'a':
 		ah.HandleAttachAction(containerID, containerName)
 		return true
+	case 'A':
+		if dashboard, ok := ah.ui.(interface{ ShowCommandShell(string, string) }); ok {
+			dashboard.ShowCommandShell(containerID, containerName)
+		}
+		return true
 	case 'l':
 		ah.ui.ShowLogs(containerID, containerName)
 		return true
@@ -408,8 +413,7 @@ func (ah *ActionHandlers) executeCommand(
 	ctx := context.Background()
 	output, err := execFunc(ctx, containerID, args, false)
 	if err != nil {
-		ah.ui.ShowError(fmt.Errorf("exec failed: %w", err))
-		return
+		output += fmt.Sprintf("\nExec failed: %v", err)
 	}
 
 	ah.showExecOutput(containerName, command, output)

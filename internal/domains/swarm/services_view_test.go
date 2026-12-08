@@ -53,6 +53,7 @@ func TestServicesView_GetActions(t *testing.T) {
 		's': "Scale",
 		'r': "Remove",
 		'l': "Logs",
+		't': "Tasks",
 		'f': "Refresh",
 	}
 

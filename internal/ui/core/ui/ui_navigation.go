@@ -5,7 +5,6 @@ import (
 
 	"github.com/rivo/tview"
 	"github.com/wikczerski/whaletui/internal/shared"
-	"github.com/wikczerski/whaletui/internal/ui/constants"
 	"github.com/wikczerski/whaletui/internal/ui/core"
 	"github.com/wikczerski/whaletui/internal/ui/views/shell"
 )
@@ -18,6 +17,7 @@ func (ui *UI) switchView(view string) {
 		return
 	}
 
+	ui.clearSpecialModes()
 	ui.performViewSwitch(view)
 	ui.updateViewDisplay()
 	ui.refreshViewAndFocus(view)
@@ -119,9 +119,25 @@ func (ui *UI) showCurrentView() {
 
 // clearSpecialModes clears special UI modes
 func (ui *UI) clearSpecialModes() {
+	ui.cancelCurrentTableReads()
 	ui.inDetailsMode = false
 	ui.inLogsMode = false
+	if ui.logsView != nil {
+		ui.logsView.CancelRead()
+	}
+	ui.logsView = nil
+	if ui.statsView != nil {
+		ui.statsView.Close()
+		ui.statsView = nil
+	}
+	ui.shellView = nil
 	ui.currentActions = nil
+}
+
+func (ui *UI) cancelCurrentTableReads() {
+	if view, ok := ui.currentTable().(interface{ CancelReads() }); ok {
+		view.CancelReads()
+	}
 }
 
 // restoreCurrentView restores the current view in the container
@@ -164,12 +180,14 @@ func (ui *UI) showLogs(resourceType, resourceID, resourceName string) {
 		resourceName,
 	)
 
+	ui.clearSpecialModes()
 	ui.setLogsMode()
 	ui.setupLogsActions()
 	ui.updateLogsViewTitle(resourceType)
 	ui.displayLogsView(resourceType, resourceID, resourceName)
 	ui.updateLegend()
 	ui.setLogsFocus()
+	ui.headerManager.UpdateActions()
 }
 
 // setLogsMode sets the UI to logs mode
@@ -233,5 +251,5 @@ func (ui *UI) displayShellView(containerID, containerName string) {
 
 // handleShellExit handles the shell exit callback
 func (ui *UI) handleShellExit() {
-	ui.switchView(constants.ViewContainers)
+	ui.showCurrentView()
 }

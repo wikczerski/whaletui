@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
@@ -12,8 +14,11 @@ import (
 	"github.com/wikczerski/whaletui/internal/ui/builders"
 	"github.com/wikczerski/whaletui/internal/ui/constants"
 	"github.com/wikczerski/whaletui/internal/ui/interfaces"
+	"github.com/wikczerski/whaletui/internal/ui/readtask"
 	"github.com/wikczerski/whaletui/internal/ui/utils"
 )
+
+const resourceReadTimeout = 10 * time.Second
 
 // BaseView provides common functionality for all Docker resource views
 type BaseView[T any] struct {
@@ -28,16 +33,20 @@ type BaseView[T any] struct {
 	HandleKeyPress      func(key rune, item T)
 	GetItemName         func(item T) string
 	GetItemID           func(item T) string
+	GetCreatedAt        func(item T) time.Time
 	ListItems           func(ctx context.Context) ([]T, error)
 	FormatRow           func(item T) []string
 	viewName            string
 	searchTerm          string
 	originalItems       []T
-	filteredItems       []T
 	headers             []string
 	columnTypes         []string
 	items               []T
 	isSearchActive      bool
+	sortColumn          int
+	sortDescending      bool
+	listRead            readtask.Task[[]T]
+	detailsRead         readtask.Task[func()]
 }
 
 // NewBaseView creates a new base view with common functionality
@@ -84,8 +93,7 @@ func (bv *BaseView[T]) GetItems() []T {
 // SetItems sets the items for testing purposes
 func (bv *BaseView[T]) SetItems(items []T) {
 	bv.items = items
-	bv.originalItems = make([]T, len(items))
-	copy(bv.originalItems, items)
+	bv.originalItems = slices.Clone(items)
 }
 
 // GetTitle returns the view title for testing purposes
@@ -129,39 +137,86 @@ func (bv *BaseView[T]) GetSelectedItem() *T {
 	return &item
 }
 
+// SelectedResource returns the identity of the selected row.
+func (bv *BaseView[T]) SelectedResource() (id, name string) {
+	if item := bv.GetSelectedItem(); item != nil {
+		return bv.GetItemID(*item), bv.GetItemName(*item)
+	}
+	return "", ""
+}
+
 // Refresh updates the view by fetching and displaying the latest items
 func (bv *BaseView[T]) Refresh() {
-	bv.log.Info("BaseView.Refresh called",
-		"isSearchActive", bv.isSearchActive,
-		"searchTerm", bv.searchTerm)
-
-	if bv.ListItems == nil {
-		return
+	if bv.ListItems != nil {
+		bv.listRead.Start(bv.ui, resourceReadTimeout, bv.ListItems, bv.applyList)
 	}
+}
 
-	// Refresh the formatter to get latest theme configuration
-	bv.RefreshFormatter(bv.ui)
+// RefreshIfIdle coalesces periodic reads while a refresh is outstanding.
+func (bv *BaseView[T]) RefreshIfIdle() {
+	if !bv.listRead.Pending() {
+		bv.Refresh()
+	}
+}
 
-	items, err := bv.ListItems(context.Background())
+// CancelReads discards results for a table the user has left.
+func (bv *BaseView[T]) CancelReads() {
+	bv.listRead.Cancel()
+	bv.detailsRead.Cancel()
+}
+
+func (bv *BaseView[T]) applyList(items []T, err error) {
 	if err != nil {
-		bv.ui.ShowError(err)
+		if bv.canDisplayReadResult() {
+			bv.ui.ShowError(err)
+		}
 		return
 	}
+	bv.RefreshFormatter(bv.ui)
+	bv.originalItems = slices.Clone(items)
+	bv.updateItemsAndTable(bv.filterItems(bv.searchTerm))
+}
 
-	bv.log.Info("Refresh got items from ListItems", "count", len(items))
+// InspectItem displays details for the item selected when the read started.
+func (bv *BaseView[T]) InspectItem(
+	item T,
+	inspect func(context.Context, string) (map[string]any, error),
+) {
+	id := bv.GetItemID(item)
+	bv.ReadDetails(func(ctx context.Context) (func(), error) {
+		data, err := inspect(ctx, id)
+		return func() { bv.ShowItemDetails(item, data, err) }, nil
+	})
+}
 
-	// Store the original items
-	bv.originalItems = make([]T, len(items))
-	copy(bv.originalItems, items)
+// ReadDetails fetches data in the background, then displays the result on the
+// event loop if the user remains on this table.
+func (bv *BaseView[T]) ReadDetails(read func(context.Context) (func(), error)) {
+	bv.detailsRead.Start(bv.ui, resourceReadTimeout, read, func(display func(), err error) {
+		if !bv.canDisplayReadResult() {
+			return
+		}
+		if err != nil {
+			bv.ui.ShowError(err)
+		} else {
+			display()
+		}
+	})
+}
 
-	// If we're in search mode, apply local filtering
-	if bv.isSearchActive && bv.searchTerm != "" {
-		bv.log.Info("Refresh applying local filter")
-		filteredItems := bv.filterItems(bv.searchTerm)
-		bv.updateItemsAndTable(filteredItems)
-	} else {
-		bv.log.Info("Refresh showing all items")
-		bv.updateItemsAndTable(items)
+func (bv *BaseView[T]) canDisplayReadResult() bool {
+	if guard, ok := bv.ui.(interface{ CanDisplayReadResult() bool }); ok {
+		return guard.CanDisplayReadResult()
+	}
+	return true
+}
+
+func (bv *BaseView[T]) detailAction(item T) func(rune) {
+	return func(key rune) {
+		if bv.HandleKeyPress != nil {
+			bv.showTable()
+			bv.HandleKeyPress(key, item)
+		}
 	}
 }
 
@@ -246,15 +301,10 @@ func (bv *BaseView[T]) handleActionKey(event *tcell.EventKey, item T) *tcell.Eve
 func (bv *BaseView[T]) updateItemsAndTable(items []T) {
 	// Capture current selection before updating items
 	selectedID := bv.saveSelection()
+	items = bv.sortItems(items)
 
 	// Store items first to ensure they're available for selection
 	bv.items = items
-
-	// Always store as original items when not in search mode
-	if !bv.isSearchActive {
-		bv.originalItems = make([]T, len(items))
-		copy(bv.originalItems, items)
-	}
 
 	// Completely clear the table to prevent leftover content
 	bv.table.Clear()
@@ -364,18 +414,12 @@ func (bv *BaseView[T]) shouldShowErrorDetails(err error) bool {
 
 // getActionsForItem gets the actions for the item, with fallback to defaults
 func (bv *BaseView[T]) getActionsForItem() map[rune]string {
-	bv.log.Info("getActionsForItem called", "GetActions_nil", bv.GetActions == nil)
-
-	actions := bv.GetActions()
-	bv.log.Info("GetActions returned", "actions", actions)
-
-	if actions == nil {
-		bv.log.Info("Using fallback actions")
-		actions = map[rune]string{'d': "Delete", 'i': "Inspect"}
+	if bv.GetActions != nil {
+		if actions := bv.GetActions(); actions != nil {
+			return actions
+		}
 	}
-
-	bv.log.Info("Final actions", "actions", actions)
-	return actions
+	return map[rune]string{'d': "Delete", 'i': "Inspect"}
 }
 
 // showErrorDetails shows error details when inspection fails
@@ -386,7 +430,7 @@ func (bv *BaseView[T]) showErrorDetails(item T, err error, actions map[rune]stri
 		itemName,
 		details,
 		actions,
-		bv.handleAction,
+		bv.detailAction(item),
 		bv.showTable,
 	)
 	bv.ui.ShowDetails(detailsView)
@@ -403,23 +447,10 @@ func (bv *BaseView[T]) showSuccessDetails(
 		itemName,
 		inspectData,
 		actions,
-		bv.handleAction,
+		bv.detailAction(item),
 		bv.showTable,
 	)
 	bv.ui.ShowDetails(detailsView)
-}
-
-func (bv *BaseView[T]) handleAction(key rune) {
-	row, _ := bv.table.GetSelection()
-	if row <= 0 || row > len(bv.items) {
-		return
-	}
-	item := bv.items[row-1]
-
-	if bv.HandleKeyPress != nil {
-		bv.HandleKeyPress(key, item)
-	}
-	bv.ui.ShowCurrentView()
 }
 
 func (bv *BaseView[T]) showTable() {
@@ -455,33 +486,14 @@ func (bv *BaseView[T]) createDetailsView(item T) tview.Primitive {
 
 // Search filters the items based on the search term
 func (bv *BaseView[T]) Search(searchTerm string) {
-	bv.log.Info("BaseView.Search called", "term", searchTerm, "viewName", bv.viewName)
 	bv.searchTerm = searchTerm
 	bv.isSearchActive = searchTerm != ""
-	bv.log.Info("Search state set",
-		"isSearchActive", bv.isSearchActive,
-		"originalItemsCount", len(bv.originalItems),
-	)
-
-	if bv.isSearchActive {
-		bv.log.Info("Using local filtering")
-		// Use local filtering
-		bv.filteredItems = bv.filterItems(searchTerm)
-		bv.log.Info("Filtered items", "filteredCount", len(bv.filteredItems))
-		bv.updateItemsAndTable(bv.filteredItems)
-	} else {
-		bv.log.Info("Clearing search")
-		// Show all original items
-		bv.updateItemsAndTable(bv.originalItems)
-	}
+	bv.updateItemsAndTable(bv.filterItems(searchTerm))
 }
 
-// ClearSearch clears the search and shows all items
+// ClearSearch clears the search and shows all items.
 func (bv *BaseView[T]) ClearSearch() {
-	bv.searchTerm = ""
-	bv.isSearchActive = false
-	bv.filteredItems = nil
-	bv.updateItemsAndTable(bv.originalItems)
+	bv.Search("")
 }
 
 // IsSearchActive returns whether search is currently active
@@ -503,17 +515,11 @@ func (bv *BaseView[T]) filterItems(searchTerm string) []T {
 	searchLower := strings.ToLower(searchTerm)
 	var filtered []T
 
-	bv.log.Info("Filtering items", "searchTerm", searchTerm, "originalCount", len(bv.originalItems))
-
-	for i, item := range bv.originalItems {
-		matches := bv.matchesSearch(item, searchLower)
-		if matches {
+	for _, item := range bv.originalItems {
+		if bv.matchesSearch(item, searchLower) {
 			filtered = append(filtered, item)
-			bv.log.Info("Item matches", "index", i, "item", fmt.Sprintf("%+v", item))
 		}
 	}
-
-	bv.log.Info("Filtering complete", "filteredCount", len(filtered))
 	return filtered
 }
 

@@ -5,6 +5,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"strings"
+	"time"
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
@@ -12,6 +15,7 @@ import (
 	"github.com/wikczerski/whaletui/internal/ui/builders"
 	"github.com/wikczerski/whaletui/internal/ui/constants"
 	"github.com/wikczerski/whaletui/internal/ui/interfaces"
+	"github.com/wikczerski/whaletui/internal/ui/readtask"
 )
 
 // View represents a view for displaying logs from any Docker resource
@@ -23,6 +27,11 @@ type View struct {
 	ResourceType string
 	ResourceID   string
 	ResourceName string
+	output       string
+	query        string
+	following    bool
+	wrapped      bool
+	logRead      readtask.Task[string]
 }
 
 // NewView creates a new logs view for any resource type
@@ -45,14 +54,71 @@ func (lv *View) GetView() tview.Primitive {
 
 // LoadLogs loads logs from the specified Docker resource
 func (lv *View) LoadLogs() {
-	ctx := context.Background()
-	logs, err := lv.getResourceLogs(ctx)
+	lv.logRead.Start(lv.ui, 5*time.Second, lv.getResourceLogs, lv.applyLogs)
+}
+
+func (lv *View) applyLogs(logs string, err error) {
 	if err != nil {
 		lv.logsText.SetText(fmt.Sprintf("Error loading logs: %v", err))
 		return
 	}
 
-	lv.logsText.SetText(logs)
+	if lv.output != logs {
+		lv.output = logs
+		lv.renderLogs()
+	} else if lv.logsText.GetText(false) == "Loading logs..." || strings.HasPrefix(lv.logsText.GetText(false), "Error loading logs:") {
+		lv.renderLogs()
+	}
+}
+
+// Refresh reloads the log tail when following is enabled.
+func (lv *View) Refresh() {
+	if lv.following && !lv.logRead.Pending() {
+		lv.LoadLogs()
+	}
+}
+
+// CancelRead stops work when a log view is closed or cleared.
+func (lv *View) CancelRead() { lv.logRead.Cancel() }
+
+// Search filters the displayed log tail by a case-insensitive substring.
+func (lv *View) Search(query string) {
+	lv.query = query
+	lv.renderLogs()
+}
+
+// GetSearchTerm returns the active filter for this log view.
+func (lv *View) GetSearchTerm() string { return lv.query }
+
+func (lv *View) renderLogs() {
+	text := lv.output
+	if query := strings.ToLower(lv.query); query != "" {
+		var lines []string
+		for _, line := range strings.Split(text, "\n") {
+			if strings.Contains(strings.ToLower(line), query) {
+				lines = append(lines, line)
+			}
+		}
+		text = strings.Join(lines, "\n")
+	}
+	lv.logsText.SetText(text)
+	if lv.following {
+		lv.logsText.ScrollToEnd()
+	}
+}
+
+func (lv *View) saveLogs() {
+	file, err := os.CreateTemp(".", "whaletui-*.log")
+	if err != nil {
+		lv.ui.ShowError(fmt.Errorf("create log file: %w", err))
+		return
+	}
+	_, writeErr := file.WriteString(lv.output)
+	if err := errors.Join(writeErr, file.Close()); err != nil {
+		lv.ui.ShowError(fmt.Errorf("save logs to %s: %w", file.Name(), err))
+		return
+	}
+	lv.ui.ShowInfo("Saved logs to " + file.Name())
 }
 
 // GetActions returns the available actions for the logs view
@@ -117,7 +183,8 @@ func (lv *View) createLogsTextView(
 		tview.AlignLeft,
 		lv.themeManager.GetTextColor(),
 	)
-	lv.logsText.SetDynamicColors(true)
+	lv.logsText.SetDynamicColors(false)
+	lv.logsText.SetWrap(false)
 	lv.logsText.SetScrollable(true)
 	lv.logsText.SetBorder(true)
 	lv.logsText.SetBorderColor(lv.themeManager.GetBorderColor())
@@ -147,30 +214,45 @@ func (lv *View) handleNavigationKeys(event *tcell.EventKey) bool {
 	return false
 }
 
-// handleScrollingKeys handles scrolling key events
-func (lv *View) handleScrollingKeys(event *tcell.EventKey) bool {
-	return event.Key() == tcell.KeyUp || event.Key() == tcell.KeyDown ||
-		event.Key() == tcell.KeyPgUp || event.Key() == tcell.KeyPgDn ||
-		event.Key() == tcell.KeyHome || event.Key() == tcell.KeyEnd
-}
-
-// setupKeyBindings sets up the key bindings for the logs view
+// setupKeyBindings connects log actions and leaves scrolling to the text view.
 func (lv *View) setupKeyBindings(logsFlex *tview.Flex) {
 	logsFlex.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
 		if lv.handleNavigationKeys(event) {
 			return nil
 		}
-
-		if lv.handleScrollingKeys(event) {
+		if event.Key() != tcell.KeyRune {
 			return event
 		}
-
-		return event
+		switch event.Rune() {
+		case 'f':
+			lv.following = !lv.following
+			lv.Refresh()
+			lv.logsText.ScrollToEnd()
+		case 't':
+			lv.LoadLogs()
+			lv.logsText.ScrollToEnd()
+		case 's':
+			lv.saveLogs()
+		case 'c':
+			lv.following = false
+			lv.CancelRead()
+			lv.output = ""
+			lv.renderLogs()
+		case 'w':
+			lv.wrapped = !lv.wrapped
+			lv.logsText.SetWrap(lv.wrapped)
+		default:
+			return event
+		}
+		return nil
 	})
 }
 
 func (lv *View) getResourceLogs(ctx context.Context) (string, error) {
 	services := lv.ui.GetServices()
+	if services == nil {
+		return "", errors.New("logs service not available")
+	}
 	logsService := services.GetLogsService()
 	if logsService == nil {
 		return "", errors.New("logs service not available")

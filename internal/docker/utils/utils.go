@@ -163,11 +163,11 @@ func ParseImageRepository(repoTags []string) (repository, tag string) {
 		return "<none>", "<none>"
 	}
 
-	parts := strings.Split(repoTags[0], ":")
-	if len(parts) >= 2 {
-		return parts[0], parts[1]
+	reference := repoTags[0]
+	if tagStart := strings.LastIndexByte(reference, ':'); tagStart > strings.LastIndexByte(reference, '/') {
+		return reference[:tagStart], reference[tagStart+1:]
 	}
-	return repoTags[0], "<none>"
+	return reference, "<none>"
 }
 
 // SortImagesByCreationTime sorts images by creation time (newest first)

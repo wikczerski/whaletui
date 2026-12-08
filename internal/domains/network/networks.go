@@ -3,6 +3,7 @@ package network
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/wikczerski/whaletui/internal/shared"
 	"github.com/wikczerski/whaletui/internal/ui/formatters"
@@ -44,6 +45,7 @@ func (nv *NetworksView) setupBasicCallbacks() {
 	nv.ListItems = nv.listNetworks
 	nv.FormatRow = func(n shared.Network) []string { return nv.formatNetworkRow(&n) }
 	nv.GetItemID = func(n shared.Network) string { return n.ID }
+	nv.GetCreatedAt = func(n shared.Network) time.Time { return n.Created }
 	nv.GetItemName = func(n shared.Network) string { return n.Name }
 }
 
@@ -88,30 +90,6 @@ func (nv *NetworksView) getNetworkService(services any) interfaces.NetworkServic
 	return networkService
 }
 
-// getNetworkInspectService extracts the network inspect service from the services interface
-func (nv *NetworksView) getNetworkInspectService(services any) interface {
-	InspectNetwork(context.Context, string) (map[string]any, error)
-} {
-	serviceFactory, ok := services.(interface{ GetNetworkService() any })
-	if !ok {
-		return nil
-	}
-
-	networkService := serviceFactory.GetNetworkService()
-	if networkService == nil {
-		return nil
-	}
-
-	inspectService, ok := networkService.(interface {
-		InspectNetwork(context.Context, string) (map[string]any, error)
-	})
-	if !ok {
-		return nil
-	}
-
-	return inspectService
-}
-
 func (nv *NetworksView) formatNetworkRow(network *shared.Network) []string {
 	return []string{
 		network.ID,
@@ -125,86 +103,33 @@ func (nv *NetworksView) formatNetworkRow(network *shared.Network) []string {
 func (nv *NetworksView) getNetworkActions() map[rune]string {
 	return map[rune]string{
 		'd': "Delete",
+		'r': "Remove",
 		'i': "Inspect",
 	}
 }
 
-func (nv *NetworksView) handleAction(key rune, network *shared.Network) {
-	services := nv.GetUI().GetServicesAny()
-	if services == nil {
+func (nv *NetworksView) handleAction(key rune, item *shared.Network) {
+	service := nv.getNetworkService(nv.GetUI().GetServicesAny())
+	if service == nil {
 		return
 	}
-
-	// Type assertion to get the service factory
-	if serviceFactory, ok := services.(interface{ GetNetworkService() any }); ok {
-		if serviceFactory.GetNetworkService() != nil {
-			switch key {
-			case 'd':
-				nv.deleteNetwork(network.ID)
-			case 'i':
-				nv.inspectNetwork(network.ID)
-			}
-		}
+	switch key {
+	case 'd', 'r':
+		nv.handlers.HandleDeleteAction("network", item.ID, item.Name, func(ctx context.Context, id string, _ bool) error {
+			return service.RemoveNetwork(ctx, id)
+		}, nv.Refresh)
+	case 'i':
+		nv.handlers.HandleInspectAction("network", item.ID, service.InspectNetwork)
 	}
 }
 
-func (nv *NetworksView) showNetworkDetails(network *shared.Network) {
-	ctx := context.Background()
-	services := nv.GetUI().GetServicesAny()
-	if services == nil {
-		nv.ShowItemDetails(*network, nil, errors.New("network service not available"))
+func (nv *NetworksView) showNetworkDetails(item *shared.Network) {
+	service := nv.getNetworkService(nv.GetUI().GetServicesAny())
+	if service == nil {
+		nv.ShowItemDetails(*item, nil, errors.New("network service not available"))
 		return
 	}
-
-	inspectService := nv.getNetworkInspectService(services)
-	if inspectService == nil {
-		nv.ShowItemDetails(*network, nil, errors.New("network service not available"))
-		return
-	}
-
-	nv.executeNetworkInspection(ctx, network, inspectService)
-}
-
-// executeNetworkInspection performs the actual network inspection
-func (nv *NetworksView) executeNetworkInspection(
-	ctx context.Context,
-	network *shared.Network,
-	inspectService interface {
-		InspectNetwork(context.Context, string) (map[string]any, error)
-	},
-) {
-	inspectData, err := inspectService.InspectNetwork(ctx, network.ID)
-	nv.ShowItemDetails(*network, inspectData, err)
-}
-
-func (nv *NetworksView) deleteNetwork(id string) {
-	services := nv.GetUI().GetServicesAny()
-	if services == nil {
-		return
-	}
-
-	inspectService := nv.getNetworkInspectService(services)
-	if inspectService == nil {
-		return
-	}
-
-	nv.handlers.HandleResourceAction('d', "network", id, "",
-		inspectService.InspectNetwork, nil, func() { nv.Refresh() })
-}
-
-func (nv *NetworksView) inspectNetwork(id string) {
-	services := nv.GetUI().GetServicesAny()
-	if services == nil {
-		return
-	}
-
-	inspectService := nv.getNetworkInspectService(services)
-	if inspectService == nil {
-		return
-	}
-
-	nv.handlers.HandleResourceAction('i', "network", id, "",
-		inspectService.InspectNetwork, nil, func() { nv.Refresh() })
+	nv.InspectItem(*item, service.InspectNetwork)
 }
 
 // setupNetworkCharacterLimits sets up character limits for table columns

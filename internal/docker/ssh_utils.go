@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
+	"net/url"
 	"strings"
 	"time"
 
@@ -66,15 +68,13 @@ func extractUnixHost(url string) string {
 	return "localhost"
 }
 
-// These functions are currently unused and have been removed to satisfy the linter
-
 // trySSHConnection attempts to create a Docker client using SSH tunneling
 func trySSHConnection(cfg *config.Config, log *slog.Logger, host string) (*Client, error) {
 	if host == "" {
 		return nil, errors.New("host cannot be empty")
 	}
 
-	sshConn, err := createSSHConnection(host, log)
+	sshConn, err := createSSHConnection(host, cfg.SSHKeyPath, cfg.SSHPassword, log)
 	if err != nil {
 		return nil, err
 	}
@@ -89,7 +89,7 @@ func tryCreateDockerClient(
 	host string,
 	sshConn *dockerssh.SSHConnection,
 ) (*Client, error) {
-	dockerCli, err := createDockerClientForProxy(sshConn)
+	dockerCli, err := createDockerClientOverSSH(sshConn, cfg.RemoteHost)
 	if err != nil {
 		cleanupSSHConnection(sshConn, log)
 		return nil, err
@@ -103,75 +103,34 @@ func tryCreateDockerClient(
 	return createClient(cfg, log, host, sshConn, dockerCli), nil
 }
 
-// createSSHConnection creates an SSH connection using SSH tunneling
-func createSSHConnection(host string, log *slog.Logger) (*dockerssh.SSHConnection, error) {
-	// Parse the host to extract username, hostname, and port
+func createSSHConnection(host, keyPath, password string, log *slog.Logger) (*dockerssh.SSHConnection, error) {
 	username, hostname, port, err := dockerssh.ParseSSHHost(host)
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse SSH host: %w", err)
 	}
-
-	sshClient := dockerssh.NewSSHClient(hostname, port, username, log)
-
-	// Try SSH tunneling connection
-	sshConn, err := sshClient.ConnectWithFallback(2375)
-	if err != nil {
-		return nil, fmt.Errorf("failed to establish SSH connection: %w", err)
-	}
-
-	localProxyHost := sshConn.GetLocalProxyHost()
-	connectionMethod := sshConn.GetConnectionMethod()
-	log.Info("Created SSH connection",
-		"localProxy", localProxyHost,
-		"method", connectionMethod)
-	log.Info("🔗 Connection Method", "method", connectionMethod)
-	return sshConn, nil
-}
-
-// createSSHConnectionWithAuth creates an SSH connection with authentication options
-func createSSHConnectionWithAuth(
-	host string, keyPath, password string, log *slog.Logger,
-) (*dockerssh.SSHConnection, error) {
-	// Parse the host to extract username, hostname, and port
-	username, hostname, port, err := dockerssh.ParseSSHHost(host)
-	if err != nil {
-		return nil, fmt.Errorf("failed to parse SSH host: %w", err)
-	}
-
 	sshClient := dockerssh.NewSSHClientWithAuth(hostname, port, username, keyPath, password, log)
-
-	// Try SSH tunneling connection
-	sshConn, err := sshClient.ConnectWithFallback(2375)
-	if err != nil {
-		return nil, fmt.Errorf("failed to establish SSH connection: %w", err)
-	}
-
-	localProxyHost := sshConn.GetLocalProxyHost()
-	connectionMethod := sshConn.GetConnectionMethod()
-	log.Info("Created SSH connection with authentication",
-		"localProxy", localProxyHost,
-		"method", connectionMethod,
-		"keyPath", keyPath,
-		"hasPassword", password != "")
-	log.Info("🔗 Connection Method", "method", connectionMethod)
-	return sshConn, nil
+	return sshClient.Connect()
 }
 
-// createDockerClientForProxy creates a Docker client for the local proxy
-func createDockerClientForProxy(sshConn *dockerssh.SSHConnection) (*client.Client, error) {
-	localProxyHost := sshConn.GetLocalProxyHost()
-	opts := []client.Opt{
-		client.WithHost(localProxyHost),
+func createDockerClientOverSSH(conn *dockerssh.SSHConnection, host string) (*client.Client, error) {
+	socketPath := "/var/run/docker.sock"
+	if strings.HasPrefix(host, "ssh://") {
+		endpoint, err := url.Parse(host)
+		if err != nil {
+			return nil, fmt.Errorf("parse SSH endpoint: %w", err)
+		}
+		if endpoint.Path != "" && endpoint.Path != "/" {
+			socketPath = endpoint.Path
+		}
+	}
+	return client.NewClientWithOpts(
+		client.WithHost("tcp://localhost:2375"),
+		client.WithDialContext(func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return conn.DialDocker(ctx, socketPath)
+		}),
 		client.WithAPIVersionNegotiation(),
-		client.WithTimeout(30 * time.Second),
-	}
-
-	dockerCli, err := client.NewClientWithOpts(opts...)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create Docker client for local proxy: %w", err)
-	}
-
-	return dockerCli, nil
+		client.WithTimeout(30*time.Second),
+	)
 }
 
 // testDockerConnection tests the Docker connection
@@ -218,10 +177,7 @@ func createClient(
 	sshConn *dockerssh.SSHConnection,
 	dockerCli *client.Client,
 ) *Client {
-	localProxyHost := sshConn.GetLocalProxyHost()
-	log.Info("Successfully created Docker client via SSH tunnel",
-		"host", host,
-		"localProxy", localProxyHost)
+	log.Info("Successfully created Docker client via SSH tunnel", "host", host)
 
 	client := &Client{
 		cli:       dockerCli,
@@ -230,7 +186,7 @@ func createClient(
 		sshConn:   sshConn,
 		sshCtx:    nil, // Not using direct SSH context
 		Container: services.NewContainerService(dockerCli, log),
-		Image:     services.NewImageService(dockerCli, log),
+		Image:     services.NewImageService(dockerCli, log, nil, true),
 		Volume:    services.NewVolumeService(dockerCli, log),
 		Network:   services.NewNetworkService(dockerCli, log),
 		Swarm:     services.NewSwarmService(dockerCli, log),

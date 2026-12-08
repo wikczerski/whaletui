@@ -20,7 +20,7 @@ func (c *Client) closeDockerClient(errors *[]string) {
 // closeSSHConnection closes the SSH connection and logs the result
 func (c *Client) closeSSHConnection(errors *[]string) {
 	if c.sshConn != nil {
-		c.log.Info("Closing SSH connection with socat")
+		c.log.Info("Closing SSH connection")
 		if err := c.sshConn.Close(); err != nil {
 			c.log.Error("Failed to close SSH connection", "error", err)
 			*errors = append(*errors, fmt.Sprintf("SSH connection close: %v", err))

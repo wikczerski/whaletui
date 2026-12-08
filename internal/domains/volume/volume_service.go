@@ -78,7 +78,7 @@ func (s *volumeService) GetActions() map[rune]string {
 
 // GetActionsString returns the available actions for volumes as a formatted string
 func (s *volumeService) GetActionsString() string {
-	return "<r> Remove\n<h> History\n<f> Filter\n<t> Sort\n<i> Inspect\n<enter> Details\n" +
+	return "<n> New\n<r> Remove\n<h> History\n<f> Filter\n<t> Sort\n<i> Inspect\n<enter> Details\n" +
 		"<up/down> Navigate\n<?> Help\n<f5> Refresh\n<:> Command"
 }
 

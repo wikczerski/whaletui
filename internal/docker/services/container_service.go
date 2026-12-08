@@ -2,10 +2,9 @@ package services
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
-	"io"
 	"log/slog"
-	"strings"
 	"time"
 
 	"github.com/docker/docker/api/types"
@@ -59,6 +58,10 @@ func (s *ContainerService) InspectContainer(
 
 // GetContainerLogs retrieves container logs
 func (s *ContainerService) GetContainerLogs(ctx context.Context, id string) (string, error) {
+	info, err := s.cli.ContainerInspect(ctx, id)
+	if err != nil {
+		return "", fmt.Errorf("inspect container log format %s: %w", id, err)
+	}
 	logs, err := s.cli.ContainerLogs(ctx, id, container.LogsOptions{
 		ShowStdout: true,
 		ShowStderr: true,
@@ -75,17 +78,17 @@ func (s *ContainerService) GetContainerLogs(ctx context.Context, id string) (str
 		}
 	}()
 
-	return s.readAndFormatLogs(logs), nil
+	return readDockerOutput(logs, info.Config != nil && info.Config.Tty)
 }
 
 // GetContainerStats gets container stats
 func (s *ContainerService) GetContainerStats(
 	ctx context.Context,
 	id string,
-) (map[string]any, error) {
+) (container.StatsResponse, error) {
 	stats, err := s.cli.ContainerStats(ctx, id, false)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get container stats: %w", err)
+		return container.StatsResponse{}, fmt.Errorf("failed to get container stats: %w", err)
 	}
 	defer func() {
 		if err := stats.Body.Close(); err != nil {
@@ -93,8 +96,11 @@ func (s *ContainerService) GetContainerStats(
 		}
 	}()
 
-	// Note: original used decodeStatsResponse, but MarshalToMap might work if it was just JSON decoding
-	return utils.MarshalToMap(stats.Body)
+	var result container.StatsResponse
+	if err := json.NewDecoder(stats.Body).Decode(&result); err != nil {
+		return container.StatsResponse{}, fmt.Errorf("decode container stats: %w", err)
+	}
+	return result, nil
 }
 
 // StartContainer starts a container
@@ -147,12 +153,7 @@ func (s *ContainerService) ExecContainer(
 		return "", err
 	}
 
-	output, err := s.executeAndCollectOutput(ctx, execResp.ID)
-	if err != nil {
-		return "", err
-	}
-
-	return output, nil
+	return s.executeAndCollectOutput(ctx, execResp.ID)
 }
 
 // AttachContainer attaches to a running container
@@ -215,40 +216,6 @@ func (s *ContainerService) convertContainer(cont *container.Summary) domaintypes
 	}
 }
 
-func (s *ContainerService) readAndFormatLogs(logs io.ReadCloser) string {
-	var logLines []string
-	buffer := make([]byte, 1024)
-
-	s.readLogsIntoBuffer(logs, buffer, &logLines)
-
-	return strings.Join(logLines, "") // strings package needs to be imported if not already
-}
-
-func (s *ContainerService) readLogsIntoBuffer(
-	logs io.ReadCloser,
-	buffer []byte,
-	logLines *[]string,
-) {
-	for {
-		n, err := logs.Read(buffer)
-		if n > 0 {
-			line := string(buffer[:n])
-			formattedLine := s.formatLogLine(line)
-			*logLines = append(*logLines, formattedLine)
-		}
-		if err != nil {
-			break
-		}
-	}
-}
-
-func (s *ContainerService) formatLogLine(line string) string {
-	if len(line) >= 8 {
-		return line[8:] // Remove timestamp prefix
-	}
-	return line
-}
-
 func (s *ContainerService) createExecInstance(
 	ctx context.Context,
 	id string,
@@ -285,26 +252,19 @@ func (s *ContainerService) executeAndCollectOutput(
 	}
 	defer hijackedResp.Close()
 
-	if err := s.cli.ContainerExecStart(ctx, execID, attachConfig); err != nil {
-		return "", fmt.Errorf("failed to start exec instance: %w", err)
+	stop := context.AfterFunc(ctx, hijackedResp.Close)
+	defer stop()
+
+	output, err := readDockerOutput(hijackedResp.Reader, false)
+	if err != nil {
+		return output, err
 	}
-
-	return s.readExecOutput(hijackedResp), nil
-}
-
-func (s *ContainerService) readExecOutput(hijackedResp types.HijackedResponse) string {
-	var output strings.Builder
-	buffer := make([]byte, 1024)
-
-	for {
-		n, err := hijackedResp.Reader.Read(buffer)
-		if n > 0 {
-			output.Write(buffer[:n])
-		}
-		if err != nil {
-			break
-		}
+	result, err := s.cli.ContainerExecInspect(ctx, execID)
+	if err != nil {
+		return output, fmt.Errorf("inspect exec result: %w", err)
 	}
-
-	return output.String()
+	if result.ExitCode != 0 {
+		return output, fmt.Errorf("command exited with status %d", result.ExitCode)
+	}
+	return output, nil
 }

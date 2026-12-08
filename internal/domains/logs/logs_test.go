@@ -1,12 +1,12 @@
 package logs
 
 import (
-	"context"
 	"testing"
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
 	"github.com/wikczerski/whaletui/internal/config"
 	mocks "github.com/wikczerski/whaletui/internal/mocks/ui"
 )
@@ -50,15 +50,18 @@ func TestLogsView_LoadLogs_Success(t *testing.T) {
 	mockUI.On("GetServices").Return(mockServices)
 	mockServices.EXPECT().GetLogsService().Return(mockLogsService)
 	mockLogsService.EXPECT().
-		GetLogs(context.Background(), "container", "test-id").
-		Return("test logs", nil)
+		GetLogs(mock.Anything, "container", "test-id").
+		Return("test logs\nother line", nil)
 
 	logsView := NewView(mockUI, "container", "test-id", "test-name")
 
 	// Test that LoadLogs doesn't panic
-	assert.NotPanics(t, func() {
-		logsView.LoadLogs()
-	})
+	logsView.LoadLogs()
+	assert.Equal(t, "test logs\nother line", logsView.logsText.GetText(false))
+	logsView.Search("OTHER")
+	assert.Equal(t, "other line", logsView.logsText.GetText(false))
+	logsView.Search("")
+	assert.Equal(t, "test logs\nother line", logsView.logsText.GetText(false))
 }
 
 func TestLogsView_LoadLogs_ServiceNotAvailable(t *testing.T) {
