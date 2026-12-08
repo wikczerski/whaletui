@@ -21,7 +21,7 @@ This project and everyone participating in it is governed by our Code of Conduct
 
 ### Prerequisites
 
-- **Go 1.25.0+** - [Download Go](https://golang.org/dl/)
+- **Go 1.26.11 or later** - [Download Go](https://golang.org/dl/)
 - **Git** - [Download Git](https://git-scm.com/)
 - **Docker Desktop** - [Download Docker](https://docker.com/products/docker-desktop/)
 - **Windows 10/11** (for testing)

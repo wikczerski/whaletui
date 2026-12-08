@@ -6,14 +6,18 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/api/types/network"
-	"github.com/docker/docker/api/types/volume"
-	"github.com/docker/docker/errdefs"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/client"
+
+	"github.com/containerd/errdefs"
 )
 
 // CreateContainer creates a stopped container using a local image.
-func (s *ContainerService) CreateContainer(ctx context.Context, name, image string, command []string) error {
+func (s *ContainerService) CreateContainer(
+	ctx context.Context,
+	name, image string,
+	command []string,
+) error {
 	return s.createContainer(ctx, name, image, command, false)
 }
 
@@ -26,7 +30,12 @@ func (s *ContainerService) CreateInteractiveContainer(
 	return s.createContainer(ctx, name, image, command, true)
 }
 
-func (s *ContainerService) createContainer(ctx context.Context, name, image string, command []string, interactive bool) error {
+func (s *ContainerService) createContainer(
+	ctx context.Context,
+	name, image string,
+	command []string,
+	interactive bool,
+) error {
 	if strings.TrimSpace(name) == "" || strings.TrimSpace(image) == "" {
 		return errors.New("container name and image are required")
 	}
@@ -37,9 +46,13 @@ func (s *ContainerService) createContainer(ctx context.Context, name, image stri
 		OpenStdin:   interactive,
 		Tty:         interactive,
 	}
-	_, err := s.cli.ContainerCreate(ctx, config, nil, nil, nil, name)
+	_, err := s.cli.ContainerCreate(ctx, client.ContainerCreateOptions{Config: config, Name: name})
 	if errdefs.IsNotFound(err) {
-		return fmt.Errorf("create container %s: %w (use :pull to download the image first)", name, err)
+		return fmt.Errorf(
+			"create container %s: %w (use :pull to download the image first)",
+			name,
+			err,
+		)
 	}
 	if err != nil {
 		return fmt.Errorf("create container %s: %w", name, err)
@@ -52,7 +65,10 @@ func (s *VolumeService) CreateVolume(ctx context.Context, name, driver string) e
 	if strings.TrimSpace(name) == "" {
 		return errors.New("volume name is required")
 	}
-	if _, err := s.cli.VolumeCreate(ctx, volume.CreateOptions{Name: name, Driver: driver}); err != nil {
+	if _, err := s.cli.VolumeCreate(
+		ctx,
+		client.VolumeCreateOptions{Name: name, Driver: driver},
+	); err != nil {
 		return fmt.Errorf("create volume %s: %w", name, err)
 	}
 	return nil
@@ -63,7 +79,11 @@ func (s *NetworkService) CreateNetwork(ctx context.Context, name, driver string)
 	if strings.TrimSpace(name) == "" {
 		return errors.New("network name is required")
 	}
-	if _, err := s.cli.NetworkCreate(ctx, name, network.CreateOptions{Driver: driver}); err != nil {
+	if _, err := s.cli.NetworkCreate(
+		ctx,
+		name,
+		client.NetworkCreateOptions{Driver: driver},
+	); err != nil {
 		return fmt.Errorf("create network %s: %w", name, err)
 	}
 	return nil

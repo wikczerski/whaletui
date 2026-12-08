@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/client"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/client"
 	"github.com/wikczerski/whaletui/internal/docker/types"
 )
 
@@ -106,11 +106,10 @@ func isHostWorking(host string, log *slog.Logger) bool {
 func createTestClient(host string) (*client.Client, error) {
 	opts := []client.Opt{
 		client.WithHost(host),
-		client.WithAPIVersionNegotiation(),
 		client.WithTimeout(5 * time.Second),
 	}
 
-	return client.NewClientWithOpts(opts...)
+	return client.New(opts...)
 }
 
 // testClientConnection tests if the Docker client can connect successfully
@@ -118,7 +117,7 @@ func testClientConnection(cli *client.Client) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	_, err := cli.Ping(ctx)
+	_, err := cli.Ping(ctx, client.PingOptions{})
 	return err == nil
 }
 
@@ -130,7 +129,7 @@ func closeClientSafely(cli *client.Client, log *slog.Logger) {
 }
 
 // FormatContainerPorts formats container ports into a readable string
-func FormatContainerPorts(ports []container.Port) string {
+func FormatContainerPorts(ports []container.PortSummary) string {
 	if len(ports) == 0 {
 		return ""
 	}
@@ -185,8 +184,8 @@ func SortVolumesByName(volumes []types.Volume) {
 }
 
 // BuildStopOptions builds stop options with optional timeout
-func BuildStopOptions(timeout *time.Duration) container.StopOptions {
-	opts := container.StopOptions{}
+func BuildStopOptions(timeout *time.Duration) client.ContainerStopOptions {
+	opts := client.ContainerStopOptions{}
 	if timeout != nil {
 		opts.Signal = "SIGTERM"
 		seconds := int(timeout.Seconds())

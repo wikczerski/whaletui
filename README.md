@@ -1,6 +1,6 @@
 # WhaleTUI - Docker CLI Dashboard
 
-[![Go Version](https://img.shields.io/badge/Go-1.25.0+-blue.svg)](https://golang.org)
+[![Go Version](https://img.shields.io/badge/Go-1.26.11+-blue.svg)](https://golang.org)
 [![License](https://img.shields.io/badge/License-GNU%20AGPL%20v3-blue.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-Cross--Platform-blue.svg)]()
 [![Docker](https://img.shields.io/badge/Docker-Required-blue.svg)](https://docker.com)
@@ -28,7 +28,7 @@ A terminal-based Docker management tool inspired by k9s, providing an intuitive 
 - **Docker Desktop** or **Docker Engine** - [Download Docker](https://docker.com/products/docker-desktop/)
 - **Cross-platform support**: Windows, Linux, macOS
 
-> **Note:** You only need Go 1.25.0+ if you want to build from source.
+> **Note:** You only need Go 1.26.11 or later if you want to build from source.
 Pre-built binaries do not require Go to be installed.
 
 ### Installation

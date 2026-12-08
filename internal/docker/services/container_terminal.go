@@ -7,42 +7,61 @@ import (
 	"io"
 	"net"
 
-	"github.com/docker/docker/api/types"
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/client"
-	"github.com/docker/docker/pkg/stdcopy"
+	"github.com/moby/moby/api/pkg/stdcopy"
+	"github.com/moby/moby/client"
 )
 
 // ContainerTerminal is an attached connection to an existing container process.
 type ContainerTerminal struct {
 	client    *client.Client
 	container string
-	response  types.HijackedResponse
+	response  client.HijackedResponse
 	tty       bool
 	stdin     bool
 }
 
 // AttachTerminal opens both output streams and enables input when the container accepts it.
-func (s *ContainerService) AttachTerminal(ctx context.Context, id string) (*ContainerTerminal, error) {
-	info, err := s.cli.ContainerInspect(ctx, id)
+func (s *ContainerService) AttachTerminal(
+	ctx context.Context,
+	id string,
+) (*ContainerTerminal, error) {
+	result, err := s.cli.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("inspect container for attach: %w", err)
 	}
+	info := result.Container
 	if info.State == nil || !info.State.Running || info.State.Paused {
 		return nil, errors.New("the container must be running and unpaused to attach")
 	}
 	if info.Config == nil {
 		return nil, errors.New("the container has no terminal configuration")
 	}
+	response, err := s.attachTerminalStream(ctx, id, info.Config.OpenStdin)
+	if err != nil {
+		return nil, err
+	}
+	return &ContainerTerminal{
+		client:    s.cli,
+		container: id,
+		response:  response,
+		tty:       info.Config.Tty,
+		stdin:     info.Config.OpenStdin,
+	}, nil
+}
 
+func (s *ContainerService) attachTerminalStream(
+	ctx context.Context,
+	id string,
+	stdin bool,
+) (client.HijackedResponse, error) {
 	// Tie the upgrade request lifetime to its connection. The SDK's hijack
 	// transport passes the context to the dialer but does not cancel the HTTP
 	// read after dialing, so a stalled daemon could otherwise block shutdown.
 	var stopHandshake func() bool
 	dial := s.cli.Dialer()
-	attachClient, err := client.NewClientWithOpts(
+	attachClient, err := client.New(
 		client.WithHost(s.cli.DaemonHost()),
-		client.WithVersion(s.cli.ClientVersion()),
+		client.WithAPIVersion(s.cli.ClientVersion()),
 		client.WithDialContext(func(upgradeCtx context.Context, _, _ string) (net.Conn, error) {
 			conn, err := dial(upgradeCtx)
 			if err == nil {
@@ -52,12 +71,12 @@ func (s *ContainerService) AttachTerminal(ctx context.Context, id string) (*Cont
 		}),
 	)
 	if err != nil {
-		return nil, fmt.Errorf("prepare attach connection: %w", err)
+		return client.HijackedResponse{}, fmt.Errorf("prepare attach connection: %w", err)
 	}
 	defer func() { _ = attachClient.Close() }()
 
-	response, err := attachClient.ContainerAttach(ctx, id, container.AttachOptions{
-		Stream: true, Stdin: info.Config.OpenStdin, Stdout: true, Stderr: true,
+	response, err := attachClient.ContainerAttach(ctx, id, client.ContainerAttachOptions{
+		Stream: true, Stdin: stdin, Stdout: true, Stderr: true,
 	})
 	if stopHandshake != nil {
 		stopHandshake()
@@ -66,14 +85,12 @@ func (s *ContainerService) AttachTerminal(ctx context.Context, id string) (*Cont
 		if err == nil {
 			response.Close()
 		}
-		return nil, ctx.Err()
+		return client.HijackedResponse{}, ctx.Err()
 	}
 	if err != nil {
-		return nil, fmt.Errorf("attach to container: %w", err)
+		return client.HijackedResponse{}, fmt.Errorf("attach to container: %w", err)
 	}
-	return &ContainerTerminal{
-		client: s.cli, container: id, response: response, tty: info.Config.Tty, stdin: info.Config.OpenStdin,
-	}, nil
+	return response.HijackedResponse, nil
 }
 
 // AcceptsInput reports whether the container was created with open stdin.
@@ -102,7 +119,12 @@ func (s *ContainerTerminal) Resize(ctx context.Context, columns, rows uint) erro
 	if !s.tty || columns == 0 || rows == 0 {
 		return nil
 	}
-	return s.client.ContainerResize(ctx, s.container, container.ResizeOptions{Width: columns, Height: rows})
+	_, err := s.client.ContainerResize(
+		ctx,
+		s.container,
+		client.ContainerResizeOptions{Width: columns, Height: rows},
+	)
+	return err
 }
 
 // Close disconnects the stream without sending signals to the running container.

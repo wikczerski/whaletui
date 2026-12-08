@@ -11,14 +11,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/api/types/filters"
-	"github.com/docker/docker/api/types/image"
-	"github.com/docker/docker/api/types/network"
-	"github.com/docker/docker/api/types/swarm"
-	"github.com/docker/docker/client"
-	"github.com/docker/docker/errdefs"
+	"github.com/moby/moby/api/types/container"
+
+	"github.com/containerd/errdefs"
 	"github.com/gdamore/tcell/v2"
+	"github.com/moby/moby/api/types/swarm"
+	"github.com/moby/moby/client"
 	"github.com/rivo/tview"
 	"github.com/stretchr/testify/require"
 	"github.com/wikczerski/whaletui/internal/config"
@@ -40,12 +38,16 @@ func TestSwarmRegistryAndPruneWorkflowsIntegration(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	engine, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
+	engine, err := client.New(client.FromEnv)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = engine.Close() })
-	info, err := engine.Info(ctx)
+	info, err := engine.Info(ctx, client.InfoOptions{})
 	require.NoError(t, err)
-	require.True(t, info.Swarm.ControlAvailable, "the disposable engine must be a Swarm manager")
+	require.True(
+		t,
+		info.Info.Swarm.ControlAvailable,
+		"the disposable engine must be a Swarm manager",
+	)
 
 	run := startWorkflowTestDashboard(t, application)
 	name := fmt.Sprintf("whaletui-verify-%d", time.Now().UnixNano())
@@ -55,9 +57,9 @@ func TestSwarmRegistryAndPruneWorkflowsIntegration(t *testing.T) {
 		require.NoError(t, err)
 		run(t, ":image tag alpine:3.22 "+reference, false)
 		require.Contains(t, run(t, ":image push "+reference, false), "digest: sha256:")
-		_, err = engine.ImageRemove(ctx, reference, image.RemoveOptions{})
+		_, err = engine.ImageRemove(ctx, reference, client.ImageRemoveOptions{})
 		require.NoError(t, err)
-		pull, err := engine.ImagePull(ctx, reference, image.PullOptions{})
+		pull, err := engine.ImagePull(ctx, reference, client.ImagePullOptions{})
 		require.NoError(t, err)
 		_, err = io.Copy(io.Discard, pull)
 		require.NoError(t, err)
@@ -119,7 +121,11 @@ func startWorkflowTestDashboard(t *testing.T, application *App) dashboardWorkflo
 }
 
 func verifySwarmWorkflows(
-	t *testing.T, ctx context.Context, engine *client.Client, run dashboardWorkflowRunner, name, reference string,
+	t *testing.T,
+	ctx context.Context,
+	engine *client.Client,
+	run dashboardWorkflowRunner,
+	name, reference string,
 ) {
 	t.Helper()
 	directory := t.TempDir()
@@ -135,25 +141,28 @@ func verifySwarmWorkflows(
 	run(t, ":swarm service create --detach --name "+name+
 		" --label release=initial --secret source="+secretName+",target=fixture"+
 		" --config source="+configName+",target=/fixture.conf "+reference+" "+serviceCommand, false)
-	service, _, err := engine.ServiceInspectWithRaw(ctx, name, swarm.ServiceInspectOptions{})
+	service, err := engine.ServiceInspect(ctx, name, client.ServiceInspectOptions{})
 	require.NoError(t, err)
-	require.Len(t, service.Spec.TaskTemplate.ContainerSpec.Secrets, 1)
-	require.Len(t, service.Spec.TaskTemplate.ContainerSpec.Configs, 1)
+	require.Len(t, service.Service.Spec.TaskTemplate.ContainerSpec.Secrets, 1)
+	require.Len(t, service.Service.Spec.TaskTemplate.ContainerSpec.Configs, 1)
 	waitForSwarmTask(t, ctx, engine, name)
 	require.Contains(t, run(t, ":swarm service logs --raw "+name, false), "files-mounted")
 
 	run(t, ":swarm service update --detach --label-add release=next "+name, false)
-	service, _, err = engine.ServiceInspectWithRaw(ctx, name, swarm.ServiceInspectOptions{})
+	service, err = engine.ServiceInspect(ctx, name, client.ServiceInspectOptions{})
 	require.NoError(t, err)
-	require.Equal(t, "next", service.Spec.Labels["release"])
+	require.Equal(t, "next", service.Service.Spec.Labels["release"])
 	run(t, ":swarm service rollback --detach "+name, true)
-	service, _, err = engine.ServiceInspectWithRaw(ctx, name, swarm.ServiceInspectOptions{})
+	service, err = engine.ServiceInspect(ctx, name, client.ServiceInspectOptions{})
 	require.NoError(t, err)
-	require.Equal(t, "initial", service.Spec.Labels["release"])
+	require.Equal(t, "initial", service.Service.Spec.Labels["release"])
 
 	stack, composeFile := name+"-stack", filepath.Join(directory, "compose,fixture.yaml")
-	require.NoError(t, os.WriteFile(composeFile, []byte("version: '3.8'\nservices:\n  web:\n    image: "+reference+
-		"\n    command: ['sleep', '120']\n"), 0o600))
+	require.NoError(
+		t,
+		os.WriteFile(composeFile, []byte("version: '3.8'\nservices:\n  web:\n    image: "+reference+
+			"\n    command: ['sleep', '120']\n"), 0o600),
+	)
 	run(t, ":swarm stack deploy -c '"+composeFile+"' "+stack, false)
 	require.Contains(t, run(t, ":swarm stack services "+stack, false), stack+"_web")
 	waitForSwarmTask(t, ctx, engine, stack+"_web")
@@ -161,41 +170,55 @@ func verifySwarmWorkflows(
 	run(t, ":swarm service rm "+name, true)
 	run(t, ":swarm secret rm "+secretName, true)
 	run(t, ":swarm config rm "+configName, true)
-	_, _, err = engine.SecretInspectWithRaw(ctx, secretName)
+	_, err = engine.SecretInspect(ctx, secretName, client.SecretInspectOptions{})
 	require.True(t, errdefs.IsNotFound(err), "%v", err)
-	_, _, err = engine.ConfigInspectWithRaw(ctx, configName)
+	_, err = engine.ConfigInspect(ctx, configName, client.ConfigInspectOptions{})
 	require.True(t, errdefs.IsNotFound(err), "%v", err)
 }
 
 func waitForSwarmTask(t *testing.T, ctx context.Context, engine *client.Client, service string) {
 	t.Helper()
-	options := swarm.TaskListOptions{Filters: filters.NewArgs(filters.Arg("service", service))}
+	options := client.TaskListOptions{Filters: client.Filters{}.Add("service", service)}
 	require.Eventually(t, func() bool {
 		current, err := engine.TaskList(ctx, options)
-		return err == nil && slices.ContainsFunc(current, func(task swarm.Task) bool {
+		return err == nil && slices.ContainsFunc(current.Items, func(task swarm.Task) bool {
 			return task.Status.State == swarm.TaskStateRunning
 		})
 	}, 25*time.Second, 250*time.Millisecond, "waiting for a running task in %s", service)
 }
 
-func verifyPruneWorkflow(t *testing.T, ctx context.Context, engine *client.Client, run dashboardWorkflowRunner, name string) {
+func verifyPruneWorkflow(
+	t *testing.T,
+	ctx context.Context,
+	engine *client.Client,
+	run dashboardWorkflowRunner,
+	name string,
+) {
 	t.Helper()
 	label := "com.whaletui.integration"
-	discard, err := engine.ContainerCreate(ctx, &container.Config{
-		Image: "alpine:3.22", Labels: map[string]string{label: name},
-	}, nil, nil, nil, name+"-discard")
+	discard, err := engine.ContainerCreate(
+		ctx,
+		client.ContainerCreateOptions{Config: &container.Config{
+			Image: "alpine:3.22", Labels: map[string]string{label: name},
+		}, Name: name + "-discard"},
+	)
 	require.NoError(t, err)
-	keep, err := engine.ContainerCreate(ctx, &container.Config{Image: "alpine:3.22"}, nil, nil, nil, name+"-keep")
+	keep, err := engine.ContainerCreate(ctx, client.ContainerCreateOptions{
+		Config: &container.Config{Image: "alpine:3.22"},
+		Name:   name + "-keep",
+	})
 	require.NoError(t, err)
-	unused, err := engine.NetworkCreate(ctx, name+"-network", network.CreateOptions{Labels: map[string]string{label: name}})
+	networkOptions := client.NetworkCreateOptions{Labels: map[string]string{label: name}}
+	unused, err := engine.NetworkCreate(ctx, name+"-network", networkOptions)
 	require.NoError(t, err)
 
 	run(t, ":engine prune --filter label="+label+"="+name, true)
-	_, err = engine.ContainerInspect(ctx, discard.ID)
+	_, err = engine.ContainerInspect(ctx, discard.ID, client.ContainerInspectOptions{})
 	require.True(t, errdefs.IsNotFound(err), "%v", err)
-	_, err = engine.NetworkInspect(ctx, unused.ID, network.InspectOptions{})
+	_, err = engine.NetworkInspect(ctx, unused.ID, client.NetworkInspectOptions{})
 	require.True(t, errdefs.IsNotFound(err), "%v", err)
-	_, err = engine.ContainerInspect(ctx, keep.ID)
+	_, err = engine.ContainerInspect(ctx, keep.ID, client.ContainerInspectOptions{})
 	require.NoError(t, err)
-	require.NoError(t, engine.ContainerRemove(ctx, keep.ID, container.RemoveOptions{}))
+	_, err = engine.ContainerRemove(ctx, keep.ID, client.ContainerRemoveOptions{})
+	require.NoError(t, err)
 }

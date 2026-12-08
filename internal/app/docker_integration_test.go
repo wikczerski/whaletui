@@ -8,12 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/api/types/image"
-	"github.com/docker/docker/api/types/network"
-	"github.com/docker/docker/api/types/volume"
-	"github.com/docker/docker/client"
+	"github.com/moby/moby/api/types/container"
+
 	"github.com/gdamore/tcell/v2"
+	"github.com/moby/moby/client"
 	"github.com/rivo/tview"
 	"github.com/stretchr/testify/require"
 	"github.com/wikczerski/whaletui/internal/config"
@@ -32,20 +30,26 @@ func TestDockerIntegration(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	engine, err := client.NewClientWithOpts(client.WithHost(host), client.WithAPIVersionNegotiation())
+	engine, err := client.New(client.WithHost(host))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = engine.Close() })
 
 	name := fmt.Sprintf("whaletui-test-%d", time.Now().UnixNano())
-	fixture, err := engine.ContainerCreate(ctx, &container.Config{
+	fixtureConfig := &container.Config{
 		Image: "alpine:3.22",
 		Cmd:   []string{"sh", "-c", "echo whale-log-fixture; echo hidden-marker; exec sleep 120"},
-	}, nil, nil, nil, name)
+	}
+	createOptions := client.ContainerCreateOptions{Config: fixtureConfig, Name: name}
+	fixture, err := engine.ContainerCreate(ctx, createOptions)
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		cleanupCtx, stop := context.WithTimeout(context.Background(), 10*time.Second)
 		defer stop()
-		_ = engine.ContainerRemove(cleanupCtx, fixture.ID, container.RemoveOptions{Force: true})
+		_, _ = engine.ContainerRemove(
+			cleanupCtx,
+			fixture.ID,
+			client.ContainerRemoveOptions{Force: true},
+		)
 	})
 
 	application, err := New(cfg)
@@ -58,17 +62,33 @@ func TestDockerIntegration(t *testing.T) {
 	require.NoError(t, err)
 	require.Positive(t, stats.MemoryStats.Limit)
 
-	output, err := application.docker.ExecContainer(ctx, fixture.ID, []string{"echo", "exec-works"}, false)
+	output, err := application.docker.ExecContainer(
+		ctx,
+		fixture.ID,
+		[]string{"echo", "exec-works"},
+		false,
+	)
 	require.NoError(t, err)
 	require.Equal(t, "exec-works\n", output)
-	output, err = application.docker.ExecContainer(ctx, fixture.ID, []string{"sh", "-c", "echo exec-stderr >&2; exit 7"}, false)
+	output, err = application.docker.ExecContainer(
+		ctx,
+		fixture.ID,
+		[]string{"sh", "-c", "echo exec-stderr >&2; exit 7"},
+		false,
+	)
 	require.ErrorContains(t, err, "status 7")
 	require.Equal(t, "exec-stderr\n", output)
 
 	t.Run("network and volume", func(t *testing.T) {
-		netResult, err := engine.NetworkCreate(ctx, name, network.CreateOptions{Driver: "bridge"})
+		netResult, err := engine.NetworkCreate(
+			ctx,
+			name,
+			client.NetworkCreateOptions{Driver: "bridge"},
+		)
 		require.NoError(t, err)
-		t.Cleanup(func() { _ = engine.NetworkRemove(ctx, netResult.ID) })
+		t.Cleanup(
+			func() { _, _ = engine.NetworkRemove(ctx, netResult.ID, client.NetworkRemoveOptions{}) },
+		)
 		_, err = application.docker.InspectNetwork(ctx, netResult.ID)
 		require.NoError(t, err)
 		history, err := application.docker.ResourceHistory(ctx, "network", netResult.ID)
@@ -76,9 +96,9 @@ func TestDockerIntegration(t *testing.T) {
 		require.Contains(t, history, "  create")
 		require.NoError(t, application.docker.RemoveNetwork(ctx, netResult.ID))
 
-		_, err = engine.VolumeCreate(ctx, volume.CreateOptions{Name: name})
+		_, err = engine.VolumeCreate(ctx, client.VolumeCreateOptions{Name: name})
 		require.NoError(t, err)
-		t.Cleanup(func() { _ = engine.VolumeRemove(ctx, name, false) })
+		t.Cleanup(func() { _, _ = engine.VolumeRemove(ctx, name, client.VolumeRemoveOptions{}) })
 		_, err = application.docker.InspectVolume(ctx, name)
 		require.NoError(t, err)
 		history, err = application.docker.ResourceHistory(ctx, "volume", name)
@@ -94,8 +114,14 @@ func TestDockerIntegration(t *testing.T) {
 		history, err := application.docker.ResourceHistory(ctx, "image", "alpine:3.22")
 		require.NoError(t, err)
 		require.Contains(t, history, "sha256:")
-		require.NoError(t, engine.ImageTag(ctx, "alpine:3.22", name+":fixture"))
-		t.Cleanup(func() { _, _ = engine.ImageRemove(ctx, name+":fixture", image.RemoveOptions{}) })
+		_, err = engine.ImageTag(
+			ctx,
+			client.ImageTagOptions{Source: "alpine:3.22", Target: name + ":fixture"},
+		)
+		require.NoError(t, err)
+		t.Cleanup(
+			func() { _, _ = engine.ImageRemove(ctx, name+":fixture", client.ImageRemoveOptions{}) },
+		)
 		require.NoError(t, application.docker.RemoveImage(ctx, name+":fixture", false))
 	})
 
@@ -130,7 +156,8 @@ func TestDockerIntegration(t *testing.T) {
 		terminal.QueueEvent(tcell.NewEventKey(tcell.KeyEnter, 0, tcell.ModNone))
 		require.Eventually(t, func() bool {
 			output := renderedScreen(terminal, screen)
-			return strings.Contains(output, "whale-log-fixture") && !strings.Contains(output, "hidden-marker")
+			return strings.Contains(output, "whale-log-fixture") &&
+				!strings.Contains(output, "hidden-marker")
 		}, 3*time.Second, 25*time.Millisecond)
 		terminal.QueueEvent(tcell.NewEventKey(tcell.KeyEscape, 0, tcell.ModNone))
 		pages := dashboard.GetPages().(*tview.Pages)
@@ -150,8 +177,12 @@ func TestDockerIntegration(t *testing.T) {
 }
 
 func verifyDashboardShortcuts(
-	t *testing.T, currentView func() any, terminal *tview.Application, screen tcell.SimulationScreen,
-	pages *tview.Pages, name string,
+	t *testing.T,
+	currentView func() any,
+	terminal *tview.Application,
+	screen tcell.SimulationScreen,
+	pages *tview.Pages,
+	name string,
 ) {
 	t.Helper()
 	typeDashboardCommand(terminal, ":containers")
@@ -206,9 +237,9 @@ func verifyDashboardCreation(
 	t.Cleanup(func() {
 		cleanup, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		_ = engine.ContainerRemove(cleanup, name, container.RemoveOptions{Force: true})
-		_ = engine.NetworkRemove(cleanup, name)
-		_ = engine.VolumeRemove(cleanup, name, false)
+		_, _ = engine.ContainerRemove(cleanup, name, client.ContainerRemoveOptions{Force: true})
+		_, _ = engine.NetworkRemove(cleanup, name, client.NetworkRemoveOptions{})
+		_, _ = engine.VolumeRemove(cleanup, name, client.VolumeRemoveOptions{})
 	})
 	for _, step := range []struct {
 		kind    string
@@ -217,17 +248,18 @@ func verifyDashboardCreation(
 		verify  func() bool
 	}{
 		{"container", "containers", "n-it " + name + " alpine:3.22 echo 'quoted argument'", func() bool {
-			item, err := engine.ContainerInspect(ctx, name)
-			return err == nil && item.Config != nil && item.Config.OpenStdin && item.Config.Tty &&
-				len(item.Config.Cmd) == 2 && item.Config.Cmd[1] == "quoted argument"
+			item, err := engine.ContainerInspect(ctx, name, client.ContainerInspectOptions{})
+			cfg := item.Container.Config
+			return err == nil && cfg != nil && cfg.OpenStdin && cfg.Tty &&
+				len(cfg.Cmd) == 2 && cfg.Cmd[1] == "quoted argument"
 		}},
 		{"network", "networks", "n" + name + " bridge", func() bool {
-			item, err := engine.NetworkInspect(ctx, name, network.InspectOptions{})
-			return err == nil && item.Driver == "bridge"
+			item, err := engine.NetworkInspect(ctx, name, client.NetworkInspectOptions{})
+			return err == nil && item.Network.Driver == "bridge"
 		}},
 		{"volume", "volumes", "n" + name + " local", func() bool {
-			item, err := engine.VolumeInspect(ctx, name)
-			return err == nil && item.Driver == "local"
+			item, err := engine.VolumeInspect(ctx, name, client.VolumeInspectOptions{})
+			return err == nil && item.Volume.Driver == "local"
 		}},
 	} {
 		typeDashboardCommand(terminal, ":"+step.view)
@@ -256,7 +288,7 @@ func verifyAuthenticatedPull(
 	t.Cleanup(func() {
 		cleanup, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		_, _ = engine.ImageRemove(cleanup, reference, image.RemoveOptions{})
+		_, _ = engine.ImageRemove(cleanup, reference, client.ImageRemoveOptions{})
 	})
 	require.ErrorContains(t, application.docker.Image.PullImageAnonymous(ctx, reference), "auth")
 	typeDashboardCommand(terminal, ":pull "+reference)

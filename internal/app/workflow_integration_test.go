@@ -11,9 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/client"
 	"github.com/gdamore/tcell/v2"
+	"github.com/moby/moby/client"
 	"github.com/rivo/tview"
 	"github.com/stretchr/testify/require"
 	"github.com/wikczerski/whaletui/internal/config"
@@ -32,7 +31,7 @@ func TestDashboardWorkflowsIntegration(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
-	engine, err := client.NewClientWithOpts(client.WithHost(host), client.WithAPIVersionNegotiation())
+	engine, err := client.New(client.WithHost(host))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = engine.Close() })
 
@@ -110,19 +109,20 @@ func TestDashboardWorkflowsIntegration(t *testing.T) {
 
 	typeDashboardCommand(terminal, fmt.Sprintf(`:create container --publish 127.0.0.1::80 --env 'MESSAGE=a b' --mount type=volume,source=%s,target=/data --network %s --restart on-failure:2 --memory 32m --cpus 0.5 %s alpine:3.22 sh -c 'echo log-fixture; echo archive-fixture >/data/data.txt; exec sleep 120'`, volumeName, networkName, name))
 	waitForText("Latest output")
-	fixture, err := engine.ContainerInspect(ctx, name)
+	fixture, err := engine.ContainerInspect(ctx, name, client.ContainerInspectOptions{})
 	require.NoError(t, err)
-	require.Equal(t, "created", fixture.State.Status)
-	require.Contains(t, fixture.Config.Env, "MESSAGE=a b")
-	require.Len(t, fixture.HostConfig.PortBindings, 1)
-	require.Equal(t, networkName, string(fixture.HostConfig.NetworkMode))
-	require.Equal(t, volumeName, fixture.Mounts[0].Name)
-	require.Equal(t, 2, fixture.HostConfig.RestartPolicy.MaximumRetryCount)
-	require.EqualValues(t, 32<<20, fixture.HostConfig.Memory)
-	require.EqualValues(t, 500000000, fixture.HostConfig.NanoCPUs)
+	require.Equal(t, "created", string(fixture.Container.State.Status))
+	require.Contains(t, fixture.Container.Config.Env, "MESSAGE=a b")
+	require.Len(t, fixture.Container.HostConfig.PortBindings, 1)
+	require.Equal(t, networkName, string(fixture.Container.HostConfig.NetworkMode))
+	require.Equal(t, volumeName, fixture.Container.Mounts[0].Name)
+	require.Equal(t, 2, fixture.Container.HostConfig.RestartPolicy.MaximumRetryCount)
+	require.EqualValues(t, 32<<20, fixture.Container.HostConfig.Memory)
+	require.EqualValues(t, 500000000, fixture.Container.HostConfig.NanoCPUs)
 	closePage()
 
-	require.NoError(t, engine.ContainerStart(ctx, fixture.ID, container.StartOptions{}))
+	_, err = engine.ContainerStart(ctx, fixture.Container.ID, client.ContainerStartOptions{})
+	require.NoError(t, err)
 	typeDashboardCommand(terminal, ":container logs --follow --since 5m "+name)
 	waitForText("log-fixture")
 	closePage()

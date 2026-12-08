@@ -5,7 +5,7 @@ import (
 	"context"
 	"time"
 
-	dockertypes "github.com/docker/docker/api/types/container"
+	dockertypes "github.com/moby/moby/api/types/container"
 	"github.com/wikczerski/whaletui/internal/docker"
 	"github.com/wikczerski/whaletui/internal/docker/services"
 	"github.com/wikczerski/whaletui/internal/domains/container"

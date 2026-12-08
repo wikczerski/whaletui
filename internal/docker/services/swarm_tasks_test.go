@@ -7,17 +7,18 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/api/types/filters"
-	"github.com/docker/docker/api/types/swarm"
-	"github.com/docker/docker/api/types/system"
-	"github.com/docker/docker/client"
-	"github.com/docker/docker/pkg/stdcopy"
+	"github.com/moby/moby/api/pkg/stdcopy"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/swarm"
+	"github.com/moby/moby/api/types/system"
+	"github.com/moby/moby/client"
 	"github.com/stretchr/testify/require"
 )
 
@@ -53,19 +54,32 @@ func TestListSwarmServiceTasksResolvesExactContainer(t *testing.T) {
 		require.Equal(t, http.MethodGet, request.Method)
 		switch request.URL.Path {
 		case "/v1.51/tasks":
-			require.Equal(t, []string{serviceID}, swarmRequestFilters(t, request).Get("service"))
-			return swarmJSONResponse(t, []swarm.Task{pending, oldTask, workerTask, managerTask, otherServiceTask}), nil
+			require.Equal(t, []string{serviceID}, swarmRequestFilter(t, request, "service"))
+			return swarmJSONResponse(
+				t,
+				[]swarm.Task{pending, oldTask, workerTask, managerTask, otherServiceTask},
+			), nil
 		case "/v1.51/nodes":
-			require.ElementsMatch(t, []string{"manager", "worker"}, swarmRequestFilters(t, request).Get("id"))
+			require.ElementsMatch(
+				t,
+				[]string{"manager", "worker"},
+				swarmRequestFilter(t, request, "id"),
+			)
 			return swarmJSONResponse(t, []swarm.Node{
 				{ID: "manager", Description: swarm.NodeDescription{Hostname: "manager-host"}},
-				{ID: "worker", Description: swarm.NodeDescription{Hostname: "worker-host"},
-					Status: swarm.NodeStatus{Addr: "192.0.2.10"}},
+				{
+					ID: "worker", Description: swarm.NodeDescription{Hostname: "worker-host"},
+					Status: swarm.NodeStatus{Addr: "192.0.2.10"},
+				},
 			}), nil
 		case "/v1.51/info":
 			return swarmJSONResponse(t, system.Info{Swarm: swarm.Info{NodeID: "manager"}}), nil
 		case "/v1.51/containers/json":
-			require.Equal(t, []string{swarmServiceLabel + "=" + serviceID}, swarmRequestFilters(t, request).Get("label"))
+			require.Equal(
+				t,
+				[]string{swarmServiceLabel + "=" + serviceID},
+				swarmRequestFilter(t, request, "label"),
+			)
 			require.Equal(t, "1", request.URL.Query().Get("all"))
 			return swarmJSONResponse(t, []container.Summary{
 				makeSummary(managerTask, "manager-container-full-id", "/web.1"),
@@ -106,8 +120,12 @@ func TestInspectSwarmTaskDoesNotResolveReplacement(t *testing.T) {
 		switch request.URL.Path {
 		case "/v1.51/tasks/selected-task":
 			return swarmJSONResponse(t, swarm.Task{
-				ID: "selected-task", ServiceID: "service", NodeID: "manager",
-				Status: swarm.TaskStatus{ContainerStatus: &swarm.ContainerStatus{ContainerID: "old-container"}},
+				ID:        "selected-task",
+				ServiceID: "service",
+				NodeID:    "manager",
+				Status: swarm.TaskStatus{
+					ContainerStatus: &swarm.ContainerStatus{ContainerID: "old-container"},
+				},
 			}), nil
 		case "/v1.51/nodes/manager":
 			return swarmJSONResponse(t, swarm.Node{ID: "manager"}), nil
@@ -137,30 +155,32 @@ func TestGetSwarmTaskLogsDecodesTerminalModes(t *testing.T) {
 	for _, tty := range []bool{false, true} {
 		t.Run(fmt.Sprint(tty), func(t *testing.T) {
 			const expected = "worker output\nworker error\n"
-			service := newSwarmTasksTestService(t, func(request *http.Request) (*http.Response, error) {
-				switch request.URL.Path {
-				case "/v1.51/tasks/worker-task":
-					return swarmJSONResponse(t, swarm.Task{ID: "worker-task",
-						Spec: swarm.TaskSpec{ContainerSpec: &swarm.ContainerSpec{TTY: tty}},
-					}), nil
-				case "/v1.51/tasks/worker-task/logs":
-					require.Equal(t, "100", request.URL.Query().Get("tail"))
-					require.Equal(t, "1", request.URL.Query().Get("stdout"))
-					require.Equal(t, "1", request.URL.Query().Get("stderr"))
-					require.Equal(t, "1", request.URL.Query().Get("timestamps"))
-					if tty {
-						return swarmTestResponse(strings.NewReader(expected)), nil
+			service := newSwarmTasksTestService(
+				t,
+				func(request *http.Request) (*http.Response, error) {
+					switch request.URL.Path {
+					case "/v1.51/tasks/worker-task":
+						return swarmJSONResponse(t, swarm.Task{
+							ID:   "worker-task",
+							Spec: swarm.TaskSpec{ContainerSpec: &swarm.ContainerSpec{TTY: tty}},
+						}), nil
+					case "/v1.51/tasks/worker-task/logs":
+						require.Equal(t, "100", request.URL.Query().Get("tail"))
+						require.Equal(t, "1", request.URL.Query().Get("stdout"))
+						require.Equal(t, "1", request.URL.Query().Get("stderr"))
+						require.Equal(t, "1", request.URL.Query().Get("timestamps"))
+						if tty {
+							return swarmTestResponse(strings.NewReader(expected)), nil
+						}
+						var wire bytes.Buffer
+						writeDockerStreamFrame(&wire, stdcopy.Stdout, "worker output\n")
+						writeDockerStreamFrame(&wire, stdcopy.Stderr, "worker error\n")
+						return swarmTestResponse(&wire), nil
+					default:
+						return nil, fmt.Errorf("unexpected request %s", request.URL)
 					}
-					var wire bytes.Buffer
-					_, err := io.WriteString(stdcopy.NewStdWriter(&wire, stdcopy.Stdout), "worker output\n")
-					require.NoError(t, err)
-					_, err = io.WriteString(stdcopy.NewStdWriter(&wire, stdcopy.Stderr), "worker error\n")
-					require.NoError(t, err)
-					return swarmTestResponse(&wire), nil
-				default:
-					return nil, fmt.Errorf("unexpected request %s", request.URL)
-				}
-			})
+				},
+			)
 
 			output, err := service.GetSwarmTaskLogs(context.Background(), "worker-task")
 			require.NoError(t, err)
@@ -177,9 +197,9 @@ func (transport swarmTasksTransport) RoundTrip(request *http.Request) (*http.Res
 
 func newSwarmTasksTestService(t *testing.T, transport swarmTasksTransport) *SwarmService {
 	t.Helper()
-	engine, err := client.NewClientWithOpts(
+	engine, err := client.New(
 		client.WithHost("tcp://fixture:2375"),
-		client.WithVersion("1.51"),
+		client.WithAPIVersion("1.51"),
 		client.WithHTTPClient(&http.Client{Transport: transport}),
 	)
 	require.NoError(t, err)
@@ -187,11 +207,11 @@ func newSwarmTasksTestService(t *testing.T, transport swarmTasksTransport) *Swar
 	return NewSwarmService(engine, slog.Default())
 }
 
-func swarmRequestFilters(t *testing.T, request *http.Request) filters.Args {
+func swarmRequestFilter(t *testing.T, request *http.Request, name string) []string {
 	t.Helper()
-	args, err := filters.FromJSON(request.URL.Query().Get("filters"))
-	require.NoError(t, err)
-	return args
+	var filters client.Filters
+	require.NoError(t, json.Unmarshal([]byte(request.URL.Query().Get("filters")), &filters))
+	return slices.Collect(maps.Keys(filters[name]))
 }
 
 func swarmJSONResponse(t *testing.T, data any) *http.Response {
@@ -204,5 +224,9 @@ func swarmJSONResponse(t *testing.T, data any) *http.Response {
 }
 
 func swarmTestResponse(data io.Reader) *http.Response {
-	return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(data)}
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     make(http.Header),
+		Body:       io.NopCloser(data),
+	}
 }

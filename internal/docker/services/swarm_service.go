@@ -7,9 +7,8 @@ import (
 	"io"
 	"log/slog"
 
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/api/types/swarm"
-	"github.com/docker/docker/client"
+	"github.com/moby/moby/api/types/swarm"
+	"github.com/moby/moby/client"
 	"github.com/wikczerski/whaletui/internal/docker/utils"
 )
 
@@ -33,12 +32,12 @@ func (s *SwarmService) ListSwarmServices(ctx context.Context) ([]swarm.Service, 
 		return nil, err
 	}
 
-	services, err := s.cli.ServiceList(ctx, swarm.ServiceListOptions{Status: true})
+	services, err := s.cli.ServiceList(ctx, client.ServiceListOptions{Status: true})
 	if err != nil {
 		return nil, fmt.Errorf("failed to list swarm services: %w", err)
 	}
 
-	return services, nil
+	return services.Items, nil
 }
 
 // InspectSwarmService inspects a swarm service
@@ -51,12 +50,12 @@ func (s *SwarmService) InspectSwarmService(ctx context.Context, id string) (swar
 		return swarm.Service{}, err
 	}
 
-	service, _, err := s.cli.ServiceInspectWithRaw(ctx, id, swarm.ServiceInspectOptions{})
+	service, err := s.cli.ServiceInspect(ctx, id, client.ServiceInspectOptions{})
 	if err != nil {
 		return swarm.Service{}, fmt.Errorf("failed to inspect swarm service %s: %w", id, err)
 	}
 
-	return service, nil
+	return service.Service, nil
 }
 
 // UpdateSwarmService updates a swarm service
@@ -74,7 +73,11 @@ func (s *SwarmService) UpdateSwarmService(
 		return err
 	}
 
-	response, err := s.cli.ServiceUpdate(ctx, id, version, spec, swarm.ServiceUpdateOptions{})
+	response, err := s.cli.ServiceUpdate(
+		ctx,
+		id,
+		client.ServiceUpdateOptions{Version: version, Spec: spec},
+	)
 	if err != nil {
 		return fmt.Errorf("failed to update swarm service %s: %w", id, err)
 	}
@@ -96,7 +99,7 @@ func (s *SwarmService) RemoveSwarmService(ctx context.Context, id string) error 
 		return err
 	}
 
-	if err := s.cli.ServiceRemove(ctx, id); err != nil {
+	if _, err := s.cli.ServiceRemove(ctx, id, client.ServiceRemoveOptions{}); err != nil {
 		return fmt.Errorf("failed to remove swarm service %s: %w", id, err)
 	}
 
@@ -129,12 +132,12 @@ func (s *SwarmService) ListSwarmNodes(ctx context.Context) ([]swarm.Node, error)
 		return nil, err
 	}
 
-	nodes, err := s.cli.NodeList(ctx, swarm.NodeListOptions{})
+	nodes, err := s.cli.NodeList(ctx, client.NodeListOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("failed to list swarm nodes: %w", err)
 	}
 
-	return nodes, nil
+	return nodes.Items, nil
 }
 
 // InspectSwarmNode inspects a swarm node
@@ -147,12 +150,12 @@ func (s *SwarmService) InspectSwarmNode(ctx context.Context, id string) (swarm.N
 		return swarm.Node{}, err
 	}
 
-	node, _, err := s.cli.NodeInspectWithRaw(ctx, id)
+	node, err := s.cli.NodeInspect(ctx, id, client.NodeInspectOptions{})
 	if err != nil {
 		return swarm.Node{}, fmt.Errorf("failed to inspect swarm node %s: %w", id, err)
 	}
 
-	return node, nil
+	return node.Node, nil
 }
 
 // UpdateSwarmNode updates a swarm node
@@ -170,7 +173,11 @@ func (s *SwarmService) UpdateSwarmNode(
 		return err
 	}
 
-	if err := s.cli.NodeUpdate(ctx, id, version, spec); err != nil {
+	if _, err := s.cli.NodeUpdate(
+		ctx,
+		id,
+		client.NodeUpdateOptions{Version: version, Spec: spec},
+	); err != nil {
 		return fmt.Errorf("failed to update swarm node %s: %w", id, err)
 	}
 
@@ -187,11 +194,11 @@ func (s *SwarmService) RemoveSwarmNode(ctx context.Context, id string, force boo
 		return err
 	}
 
-	options := swarm.NodeRemoveOptions{
+	options := client.NodeRemoveOptions{
 		Force: force,
 	}
 
-	if err := s.cli.NodeRemove(ctx, id, options); err != nil {
+	if _, err := s.cli.NodeRemove(ctx, id, options); err != nil {
 		return fmt.Errorf("failed to remove swarm node %s: %w", id, err)
 	}
 
@@ -218,7 +225,7 @@ func (s *SwarmService) getServiceLogsResponse(
 	ctx context.Context,
 	id string,
 ) (io.ReadCloser, error) {
-	options := container.LogsOptions{
+	options := client.ServiceLogsOptions{
 		ShowStdout: true,
 		ShowStderr: true,
 		Timestamps: true,

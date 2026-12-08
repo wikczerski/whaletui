@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/docker/docker/client"
+	"github.com/moby/moby/client"
 	"github.com/wikczerski/whaletui/internal/config"
 	"github.com/wikczerski/whaletui/internal/logger"
 )
@@ -30,7 +30,7 @@ func OpenContext(ctx context.Context, cfg *config.Config, name string) (*Client,
 	if err != nil {
 		return nil, fmt.Errorf("open Docker context %q: %w", name, err)
 	}
-	if _, err := result.cli.Ping(ctx); err != nil {
+	if _, err := result.cli.Ping(ctx, client.PingOptions{}); err != nil {
 		_ = result.Close()
 		return nil, fmt.Errorf("connect to Docker context %q: %w", name, err)
 	}
@@ -55,7 +55,7 @@ func openContextClient(ctx context.Context, cfg *config.Config, endpoint config.
 		host = "tcp://" + strings.TrimPrefix(host, "https://")
 	}
 	opts := []client.Opt{
-		client.WithHost(host), client.WithAPIVersionNegotiation(), client.WithTimeout(10 * time.Second),
+		client.WithHost(host), client.WithTimeout(10 * time.Second),
 	}
 	if endpoint.TLSPath != "" || https {
 		tlsOption, err := swarmWorkerTLSOption(endpoint.TLSPath)
@@ -64,9 +64,9 @@ func openContextClient(ctx context.Context, cfg *config.Config, endpoint config.
 		}
 		opts = append(opts, tlsOption, client.WithScheme("https"))
 	}
-	cli, tlsConfig, err := newSDKClient(opts)
+	clients, err := newSDKClients(opts, endpoint.TLSPath != "" || https)
 	if err != nil {
 		return nil, err
 	}
-	return createDockerClientInstance(cli, cfg, log, tlsConfig), nil
+	return createDockerClientInstance(clients, cfg, log), nil
 }

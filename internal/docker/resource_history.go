@@ -8,9 +8,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/docker/docker/api/types/events"
-	"github.com/docker/docker/api/types/filters"
-	"github.com/docker/docker/api/types/image"
+	"github.com/moby/moby/api/types/events"
+	"github.com/moby/moby/api/types/image"
+	"github.com/moby/moby/client"
 	"github.com/wikczerski/whaletui/internal/docker/utils"
 )
 
@@ -25,7 +25,7 @@ func (c *Client) ResourceHistory(ctx context.Context, kind, id string) (string, 
 		if err != nil {
 			return "", fmt.Errorf("read image history: %w", err)
 		}
-		return formatImageLayers(layers), nil
+		return formatImageLayers(layers.Items), nil
 	case "container", "network", "volume":
 		return c.resourceEvents(ctx, kind, id)
 	default:
@@ -55,24 +55,24 @@ func formatImageLayers(layers []image.HistoryResponseItem) string {
 func (c *Client) resourceEvents(ctx context.Context, kind, id string) (string, error) {
 	now := time.Now()
 	// Event timestamps and the upper bound are evaluated on the engine.
-	if info, err := c.cli.Info(ctx); err == nil {
-		if engineNow, err := time.Parse(time.RFC3339Nano, info.SystemTime); err == nil {
+	if info, err := c.cli.Info(ctx, client.InfoOptions{}); err == nil {
+		if engineNow, err := time.Parse(time.RFC3339Nano, info.Info.SystemTime); err == nil {
 			now = engineNow
 		}
 	}
-	stream, errs := c.cli.Events(ctx, events.ListOptions{
+	stream := c.cli.Events(ctx, client.EventsListOptions{
 		Since:   now.Add(-24 * time.Hour).Format(time.RFC3339Nano),
 		Until:   now.Format(time.RFC3339Nano),
-		Filters: filters.NewArgs(filters.Arg("type", kind), filters.Arg(kind, id)),
+		Filters: client.Filters{}.Add("type", kind).Add(kind, id),
 	})
 	var recent []events.Message
 	for {
 		select {
 		case <-ctx.Done():
 			return "", ctx.Err()
-		case event := <-stream:
+		case event := <-stream.Messages:
 			recent = append(recent, event)
-		case err := <-errs:
+		case err := <-stream.Err:
 			if err != nil && !errors.Is(err, io.EOF) {
 				return "", fmt.Errorf("read %s history: %w", kind, err)
 			}

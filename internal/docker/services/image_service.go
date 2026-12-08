@@ -2,7 +2,6 @@ package services
 
 import (
 	"context"
-	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,9 +10,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/docker/docker/api/types/image"
-	"github.com/docker/docker/api/types/registry"
-	"github.com/docker/docker/client"
+	"github.com/moby/moby/api/pkg/authconfig"
+	"github.com/moby/moby/api/types/image"
+	"github.com/moby/moby/api/types/registry"
+	"github.com/moby/moby/client"
 	domaintypes "github.com/wikczerski/whaletui/internal/docker/types"
 	"github.com/wikczerski/whaletui/internal/docker/utils"
 )
@@ -21,25 +21,32 @@ import (
 // ImageService handles image-related operations
 type ImageService struct {
 	cli                 *client.Client
+	pullClient          *client.Client
 	log                 *slog.Logger
-	pullScheme          string
 	registryAuthAllowed bool
 }
 
 // NewImageService creates a new ImageService
-func NewImageService(cli *client.Client, log *slog.Logger, tlsConfig *tls.Config, sshTunnel bool) *ImageService {
+func NewImageService(
+	cli, pullClient *client.Client,
+	log *slog.Logger,
+	secureRemote bool,
+) *ImageService {
 	scheme, _, _ := strings.Cut(cli.DaemonHost(), "://")
-	clientScheme := "http"
-	if tlsConfig != nil {
-		clientScheme = "https"
-	}
 	return &ImageService{
-		cli:        cli,
-		log:        log,
-		pullScheme: clientScheme,
-		registryAuthAllowed: sshTunnel || scheme == "unix" || scheme == "npipe" ||
-			(tlsConfig != nil && !tlsConfig.InsecureSkipVerify),
+		cli:                 cli,
+		pullClient:          pullClient,
+		log:                 log,
+		registryAuthAllowed: secureRemote || scheme == "unix" || scheme == "npipe",
 	}
+}
+
+// Close closes the dedicated image pull transport.
+func (s *ImageService) Close() error {
+	if s.pullClient == s.cli {
+		return nil
+	}
+	return s.pullClient.Close()
 }
 
 // ListImages lists all images
@@ -69,29 +76,24 @@ func (s *ImageService) PullImageAnonymous(ctx context.Context, reference string)
 }
 
 func (s *ImageService) pull(ctx context.Context, reference string, auth registry.AuthConfig) error {
-	httpClient := s.cli.HTTPClient()
-	httpClient.Timeout = 0 // The caller supplies the deadline for the download.
 	var encoded string
 	if auth != (registry.AuthConfig{}) {
 		if !s.registryAuthAllowed {
-			return errors.New("registry credentials require SSH, verified TLS, or a local Docker socket")
+			return errors.New(
+				"registry credentials require SSH, verified TLS, or a local Docker socket",
+			)
 		}
 		var err error
-		encoded, err = registry.EncodeAuthConfig(auth)
+		encoded, err = authconfig.Encode(auth)
 		if err != nil {
 			return errors.New("could not encode Docker registry credentials")
 		}
 	}
-	pullClient, err := client.NewClientWithOpts(
-		client.WithHost(s.cli.DaemonHost()),
-		client.WithScheme(s.pullScheme),
-		client.WithHTTPClient(httpClient),
-		client.WithAPIVersionNegotiation(),
+	stream, err := s.pullClient.ImagePull(
+		ctx,
+		reference,
+		client.ImagePullOptions{RegistryAuth: encoded},
 	)
-	if err != nil {
-		return err
-	}
-	stream, err := pullClient.ImagePull(ctx, reference, image.PullOptions{RegistryAuth: encoded})
 	if err != nil {
 		return imagePullError(ctx, reference, encoded, auth, err)
 	}
@@ -102,7 +104,12 @@ func (s *ImageService) pull(ctx context.Context, reference string, auth registry
 	return nil
 }
 
-func imagePullError(ctx context.Context, reference, encoded string, auth registry.AuthConfig, err error) error {
+func imagePullError(
+	ctx context.Context,
+	reference, encoded string,
+	auth registry.AuthConfig,
+	err error,
+) error {
 	if ctx.Err() != nil {
 		return fmt.Errorf("pull %s: %w", reference, ctx.Err())
 	}
@@ -149,7 +156,7 @@ func (s *ImageService) InspectImage(ctx context.Context, id string) (map[string]
 	if err != nil {
 		return nil, fmt.Errorf("image inspect failed %s: %w", id, err)
 	}
-	return utils.MarshalToMap(imageInfo)
+	return utils.MarshalToMap(imageInfo.InspectResponse)
 }
 
 // RemoveImage removes an image
@@ -158,7 +165,7 @@ func (s *ImageService) RemoveImage(ctx context.Context, id string, force bool) e
 		return err
 	}
 
-	opts := image.RemoveOptions{
+	opts := client.ImageRemoveOptions{
 		Force:         force,
 		PruneChildren: true, // Remove dependent images by default
 	}
@@ -174,8 +181,8 @@ func (s *ImageService) RemoveImage(ctx context.Context, id string, force bool) e
 // Helper methods
 
 func (s *ImageService) getImageList(ctx context.Context) ([]image.Summary, error) {
-	opts := image.ListOptions{}
-	return s.cli.ImageList(ctx, opts)
+	result, err := s.cli.ImageList(ctx, client.ImageListOptions{})
+	return result.Items, err
 }
 
 func (s *ImageService) convertToImages(images []image.Summary) []domaintypes.Image {

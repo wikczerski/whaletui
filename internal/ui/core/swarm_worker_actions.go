@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/docker/docker/errdefs"
+	"github.com/containerd/errdefs"
 	"github.com/wikczerski/whaletui/internal/docker"
 	dockertypes "github.com/wikczerski/whaletui/internal/docker/types"
 )

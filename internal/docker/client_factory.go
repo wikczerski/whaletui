@@ -2,17 +2,14 @@ package docker
 
 import (
 	"context"
-	"crypto/tls"
 	"fmt"
 	"log/slog"
-	"net/http"
 	"os"
 	"runtime"
 	"strings"
 	"time"
 
-	"github.com/docker/docker/client"
-
+	"github.com/moby/moby/client"
 	"github.com/wikczerski/whaletui/internal/config"
 	"github.com/wikczerski/whaletui/internal/docker/services"
 	"github.com/wikczerski/whaletui/internal/docker/utils"
@@ -25,35 +22,43 @@ func createDockerClient(cfg *config.Config, log *slog.Logger) (*Client, error) {
 		return createSSHDockerClient(cfg, log)
 	}
 
-	opts, err := buildClientOptions(cfg)
+	opts, verifiedTLS, err := buildClientOptions(cfg)
 	if err != nil {
 		return nil, err
 	}
 
-	cli, tlsConfig, err := newSDKClient(opts)
+	clients, err := newSDKClients(opts, verifiedTLS)
 	if err != nil {
 		return handleClientCreationError(cfg, log, err)
 	}
 
-	return testAndCreateClient(cfg, log, cli, tlsConfig)
+	return testAndCreateClient(cfg, log, clients)
 }
 
-func newSDKClient(opts []client.Opt) (*client.Client, *tls.Config, error) {
-	var tlsConfig *tls.Config
-	// Record TLS before the SDK wraps the transport in tracing middleware.
-	opts = append(opts, func(c *client.Client) error {
-		if transport, ok := c.HTTPClient().Transport.(*http.Transport); ok {
-			tlsConfig = transport.TLSClientConfig
-		}
-		return nil
-	})
-	cli, err := client.NewClientWithOpts(opts...)
-	return cli, tlsConfig, err
+type sdkClients struct {
+	api          *client.Client
+	pull         *client.Client
+	registryAuth bool
+}
+
+func newSDKClients(opts []client.Opt, registryAuth bool) (sdkClients, error) {
+	cli, err := client.New(opts...)
+	if err != nil {
+		return sdkClients{}, err
+	}
+	// Pulls use the same endpoint and transport settings with a caller-provided deadline.
+	pull, err := client.New(append(opts, client.WithTimeout(0))...)
+	if err != nil {
+		_ = cli.Close()
+		return sdkClients{}, err
+	}
+	return sdkClients{api: cli, pull: pull, registryAuth: registryAuth}, nil
 }
 
 // buildClientOptions builds the client options based on configuration
-func buildClientOptions(cfg *config.Config) ([]client.Opt, error) {
+func buildClientOptions(cfg *config.Config) ([]client.Opt, bool, error) {
 	var opts []client.Opt
+	var tlsFromEnv bool
 
 	if cfg.RemoteHost != "" {
 		// Check if this is an SSH connection
@@ -64,28 +69,31 @@ func buildClientOptions(cfg *config.Config) ([]client.Opt, error) {
 		} else {
 			dockerHost, err := formatRemoteHost(cfg.RemoteHost)
 			if err != nil {
-				return nil, fmt.Errorf("invalid remote host format: %w", err)
+				return nil, false, fmt.Errorf("invalid remote host format: %w", err)
 			}
 			if strings.HasPrefix(dockerHost, "tcp://") {
 				opts = append(opts, client.WithTLSClientConfigFromEnv())
+				tlsFromEnv = true
 			}
 			opts = append(opts, client.WithHost(dockerHost), client.WithTimeout(30*time.Second))
 		}
 	} else if os.Getenv("DOCKER_HOST") != "" {
 		opts = append(opts, client.FromEnv)
+		tlsFromEnv = true
 	} else if cfg.DockerHost != "" {
 		if strings.HasPrefix(cfg.DockerHost, "tcp://") {
 			opts = append(opts, client.WithTLSClientConfigFromEnv())
+			tlsFromEnv = true
 		}
 		opts = append(opts, client.WithHost(cfg.DockerHost))
 	}
 
-	opts = append(opts,
-		client.WithAPIVersionNegotiation(),
-		client.WithTimeout(10*time.Second),
-	)
+	opts = append(opts, client.WithTimeout(10*time.Second))
 
-	return opts, nil
+	verifiedTLS := tlsFromEnv &&
+		os.Getenv(client.EnvOverrideCertPath) != "" &&
+		os.Getenv(client.EnvTLSVerify) != ""
+	return opts, verifiedTLS, nil
 }
 
 // handleClientCreationError handles errors during client creation, including Windows auto-detection
@@ -113,33 +121,32 @@ func tryWindowsAutoDetection(cfg *config.Config, log *slog.Logger) (*Client, err
 func createClientWithHost(cfg *config.Config, log *slog.Logger, host string) (*Client, error) {
 	detectedOpts := []client.Opt{
 		client.WithHost(host),
-		client.WithAPIVersionNegotiation(),
 		client.WithTimeout(10 * time.Second),
 	}
 
-	detectedCli, detectedErr := client.NewClientWithOpts(detectedOpts...)
+	detected, detectedErr := newSDKClients(detectedOpts, false)
 	if detectedErr != nil {
 		return nil, fmt.Errorf("failed to create Docker client with detected host: %w", detectedErr)
 	}
 
-	return testAndCreateClient(cfg, log, detectedCli, nil)
+	return testAndCreateClient(cfg, log, detected)
 }
 
 // testAndCreateClient tests the connection and creates the client
 func testAndCreateClient(
 	cfg *config.Config,
 	log *slog.Logger,
-	cli *client.Client,
-	tlsConfig *tls.Config,
+	clients sdkClients,
 ) (*Client, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	if _, err := cli.Ping(ctx); err != nil {
-		return handleConnectionFailure(cfg, log, cli, err)
+	if _, err := clients.api.Ping(ctx, client.PingOptions{}); err != nil {
+		_ = clients.pull.Close()
+		return handleConnectionFailure(cfg, log, clients.api, err)
 	}
 
-	client := createDockerClientInstance(cli, cfg, log, tlsConfig)
+	client := createDockerClientInstance(clients, cfg, log)
 	logConnectionSuccess(cfg, log)
 	return client, nil
 }
@@ -166,17 +173,17 @@ func handleConnectionFailure(
 
 // createDockerClientInstance creates a new client instance
 func createDockerClientInstance(
-	cli *client.Client,
+	clients sdkClients,
 	cfg *config.Config,
 	log *slog.Logger,
-	tlsConfig *tls.Config,
 ) *Client {
+	cli := clients.api
 	return &Client{
 		cli:       cli,
 		cfg:       cfg,
 		log:       log,
 		Container: services.NewContainerService(cli, log),
-		Image:     services.NewImageService(cli, log, tlsConfig, false),
+		Image:     services.NewImageService(cli, clients.pull, log, clients.registryAuth),
 		Volume:    services.NewVolumeService(cli, log),
 		Network:   services.NewNetworkService(cli, log),
 		Swarm:     services.NewSwarmService(cli, log),

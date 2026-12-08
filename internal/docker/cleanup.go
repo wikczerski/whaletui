@@ -7,6 +7,11 @@ import (
 
 // closeDockerClient closes the Docker client and logs the result
 func (c *Client) closeDockerClient(errors *[]string) {
+	if c.Image != nil {
+		if err := c.Image.Close(); err != nil {
+			*errors = append(*errors, fmt.Sprintf("Docker image pull client close: %v", err))
+		}
+	}
 	if c.cli != nil {
 		if err := c.cli.Close(); err != nil {
 			c.log.Error("Failed to close Docker client", "error", err)

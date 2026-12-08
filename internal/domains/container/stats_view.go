@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	dockertypes "github.com/docker/docker/api/types/container"
 	"github.com/gdamore/tcell/v2"
+	dockertypes "github.com/moby/moby/api/types/container"
 	"github.com/rivo/tview"
 	dockerutils "github.com/wikczerski/whaletui/internal/docker/utils"
 )

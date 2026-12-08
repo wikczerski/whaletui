@@ -6,8 +6,7 @@ import (
 	"log/slog"
 	"sort"
 
-	"github.com/docker/docker/api/types/network"
-	"github.com/docker/docker/client"
+	"github.com/moby/moby/client"
 	domaintypes "github.com/wikczerski/whaletui/internal/docker/types"
 	"github.com/wikczerski/whaletui/internal/docker/utils"
 )
@@ -28,14 +27,14 @@ func NewNetworkService(cli *client.Client, log *slog.Logger) *NetworkService {
 
 // ListNetworks lists all networks
 func (s *NetworkService) ListNetworks(ctx context.Context) ([]domaintypes.Network, error) {
-	networks, err := s.cli.NetworkList(ctx, network.ListOptions{})
+	networks, err := s.cli.NetworkList(ctx, client.NetworkListOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("failed to list networks: %w", err)
 	}
 
-	result := make([]domaintypes.Network, 0, len(networks))
-	for i := range networks {
-		net := &networks[i]
+	result := make([]domaintypes.Network, 0, len(networks.Items))
+	for i := range networks.Items {
+		net := &networks.Items[i]
 		result = append(result, domaintypes.Network{
 			ID:         net.ID[:12],
 			Name:       net.Name,
@@ -48,7 +47,6 @@ func (s *NetworkService) ListNetworks(ctx context.Context) ([]domaintypes.Networ
 			IPv6:       net.EnableIPv6,
 			EnableIPv6: net.EnableIPv6,
 			Labels:     net.Labels,
-			Containers: len(net.Containers),
 		})
 	}
 
@@ -61,11 +59,11 @@ func (s *NetworkService) ListNetworks(ctx context.Context) ([]domaintypes.Networ
 
 // InspectNetwork inspects a network
 func (s *NetworkService) InspectNetwork(ctx context.Context, id string) (map[string]any, error) {
-	networkInfo, err := s.cli.NetworkInspect(ctx, id, network.InspectOptions{})
+	networkInfo, err := s.cli.NetworkInspect(ctx, id, client.NetworkInspectOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("network inspect failed %s: %w", id, err)
 	}
-	return utils.MarshalToMap(networkInfo)
+	return utils.MarshalToMap(networkInfo.Network)
 }
 
 // RemoveNetwork removes a network
@@ -74,7 +72,7 @@ func (s *NetworkService) RemoveNetwork(ctx context.Context, id string) error {
 		return err
 	}
 
-	if err := s.cli.NetworkRemove(ctx, id); err != nil {
+	if _, err := s.cli.NetworkRemove(ctx, id, client.NetworkRemoveOptions{}); err != nil {
 		return fmt.Errorf("failed to remove network %s: %w", id, err)
 	}
 	return nil

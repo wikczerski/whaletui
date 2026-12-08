@@ -10,10 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/docker/docker/client"
+	"github.com/moby/moby/client"
 	"github.com/wikczerski/whaletui/internal/config"
 	"github.com/wikczerski/whaletui/internal/docker/dockerssh"
-	"github.com/wikczerski/whaletui/internal/docker/services"
 )
 
 // extractHostFromURL extracts the host from a Docker URL or SSH connection string
@@ -89,18 +88,19 @@ func tryCreateDockerClient(
 	host string,
 	sshConn *dockerssh.SSHConnection,
 ) (*Client, error) {
-	dockerCli, err := createDockerClientOverSSH(sshConn, cfg.RemoteHost)
+	clients, err := createDockerClientOverSSH(sshConn, cfg.RemoteHost)
 	if err != nil {
 		cleanupSSHConnection(sshConn, log)
 		return nil, err
 	}
 
-	if err := testDockerConnection(dockerCli); err != nil {
-		cleanupDockerClient(dockerCli, sshConn, log)
+	if err := testDockerConnection(clients.api); err != nil {
+		_ = clients.pull.Close()
+		cleanupDockerClient(clients.api, sshConn, log)
 		return nil, err
 	}
 
-	return createClient(cfg, log, host, sshConn, dockerCli), nil
+	return createClient(cfg, log, host, sshConn, clients), nil
 }
 
 func createSSHConnection(host, keyPath, password string, log *slog.Logger) (*dockerssh.SSHConnection, error) {
@@ -112,25 +112,24 @@ func createSSHConnection(host, keyPath, password string, log *slog.Logger) (*doc
 	return sshClient.Connect()
 }
 
-func createDockerClientOverSSH(conn *dockerssh.SSHConnection, host string) (*client.Client, error) {
+func createDockerClientOverSSH(conn *dockerssh.SSHConnection, host string) (sdkClients, error) {
 	socketPath := "/var/run/docker.sock"
 	if strings.HasPrefix(host, "ssh://") {
 		endpoint, err := url.Parse(host)
 		if err != nil {
-			return nil, fmt.Errorf("parse SSH endpoint: %w", err)
+			return sdkClients{}, fmt.Errorf("parse SSH endpoint: %w", err)
 		}
 		if endpoint.Path != "" && endpoint.Path != "/" {
 			socketPath = endpoint.Path
 		}
 	}
-	return client.NewClientWithOpts(
+	return newSDKClients([]client.Opt{
 		client.WithHost("tcp://localhost:2375"),
 		client.WithDialContext(func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return conn.DialDocker(ctx, socketPath)
 		}),
-		client.WithAPIVersionNegotiation(),
-		client.WithTimeout(30*time.Second),
-	)
+		client.WithTimeout(30 * time.Second),
+	}, true)
 }
 
 // testDockerConnection tests the Docker connection
@@ -138,7 +137,7 @@ func testDockerConnection(dockerCli *client.Client) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	if _, err := dockerCli.Ping(ctx); err != nil {
+	if _, err := dockerCli.Ping(ctx, client.PingOptions{}); err != nil {
 		return fmt.Errorf("failed to connect to Docker via SSH tunnel: %w", err)
 	}
 
@@ -175,24 +174,13 @@ func createClient(
 	log *slog.Logger,
 	host string,
 	sshConn *dockerssh.SSHConnection,
-	dockerCli *client.Client,
+	clients sdkClients,
 ) *Client {
 	log.Info("Successfully created Docker client via SSH tunnel", "host", host)
 
-	client := &Client{
-		cli:       dockerCli,
-		cfg:       cfg,
-		log:       log,
-		sshConn:   sshConn,
-		sshCtx:    nil, // Not using direct SSH context
-		Container: services.NewContainerService(dockerCli, log),
-		Image:     services.NewImageService(dockerCli, log, nil, true),
-		Volume:    services.NewVolumeService(dockerCli, log),
-		Network:   services.NewNetworkService(dockerCli, log),
-		Swarm:     services.NewSwarmService(dockerCli, log),
-	}
-
-	return client
+	result := createDockerClientInstance(clients, cfg, log)
+	result.sshConn = sshConn
+	return result
 }
 
 // trySSHConnectionFromConfig is a simplified version for the client factory

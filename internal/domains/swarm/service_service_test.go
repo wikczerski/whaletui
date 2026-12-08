@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/docker/docker/api/types/swarm"
+	"github.com/moby/moby/api/types/swarm"
 	"github.com/stretchr/testify/assert"
 	mocksShared "github.com/wikczerski/whaletui/internal/mocks/shared"
 	"github.com/wikczerski/whaletui/internal/shared"

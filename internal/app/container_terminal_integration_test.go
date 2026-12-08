@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/client"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/client"
 	"github.com/stretchr/testify/require"
 	"github.com/wikczerski/whaletui/internal/config"
 	"github.com/wikczerski/whaletui/internal/docker"
@@ -22,27 +22,39 @@ func TestContainerTerminalIntegration(t *testing.T) {
 		t.Skip("set WHALETUI_TEST_DOCKER_HOST to a test Docker engine with alpine:3.22")
 	}
 
-	engine, err := client.NewClientWithOpts(client.WithHost(host), client.WithAPIVersionNegotiation())
+	engine, err := client.New(client.WithHost(host))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = engine.Close() })
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 
-	fixture, err := engine.ContainerCreate(ctx, &container.Config{
-		Image:     "alpine:3.22",
-		Cmd:       []string{"sh", "-c", `while IFS= read -r input; do printf 'response:%s\n' "$input"; stty size; done`},
+	fixtureConfig := &container.Config{
+		Image: "alpine:3.22",
+		Cmd: []string{
+			"sh",
+			"-c",
+			`while IFS= read -r input; do printf 'response:%s\n' "$input"; stty size; done`,
+		},
 		OpenStdin: true,
 		Tty:       true,
-	}, nil, nil, nil, "")
+	}
+	createOptions := client.ContainerCreateOptions{Config: fixtureConfig}
+	fixture, err := engine.ContainerCreate(ctx, createOptions)
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		cleanupCtx, stop := context.WithTimeout(context.Background(), 10*time.Second)
 		defer stop()
-		if err := engine.ContainerRemove(cleanupCtx, fixture.ID, container.RemoveOptions{Force: true}); err != nil {
+		_, err := engine.ContainerRemove(
+			cleanupCtx,
+			fixture.ID,
+			client.ContainerRemoveOptions{Force: true},
+		)
+		if err != nil {
 			t.Errorf("remove attach test container: %v", err)
 		}
 	})
-	require.NoError(t, engine.ContainerStart(ctx, fixture.ID, container.StartOptions{}))
+	_, err = engine.ContainerStart(ctx, fixture.ID, client.ContainerStartOptions{})
+	require.NoError(t, err)
 
 	cfg := config.DefaultConfig()
 	cfg.DockerHost = host
@@ -88,7 +100,7 @@ func TestContainerTerminalIntegration(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("terminal output did not close on detach")
 	}
-	info, err := engine.ContainerInspect(ctx, fixture.ID)
+	info, err := engine.ContainerInspect(ctx, fixture.ID, client.ContainerInspectOptions{})
 	require.NoError(t, err)
-	require.True(t, info.State.Running, "detaching stopped the container")
+	require.True(t, info.Container.State.Running, "detaching stopped the container")
 }

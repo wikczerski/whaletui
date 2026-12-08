@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	dockerswarm "github.com/docker/docker/api/types/swarm"
-	"github.com/docker/docker/client"
-	"github.com/docker/docker/errdefs"
+	"github.com/containerd/errdefs"
 	"github.com/gdamore/tcell/v2"
+	dockerswarm "github.com/moby/moby/api/types/swarm"
+	"github.com/moby/moby/client"
 	"github.com/rivo/tview"
 	"github.com/stretchr/testify/require"
 	"github.com/wikczerski/whaletui/internal/config"
@@ -25,12 +25,12 @@ func TestSwarmIntegration(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
-	engine, err := client.NewClientWithOpts(client.WithHost(host), client.WithAPIVersionNegotiation())
+	engine, err := client.New(client.WithHost(host))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = engine.Close() })
-	info, err := engine.Info(ctx)
+	info, err := engine.Info(ctx, client.InfoOptions{})
 	require.NoError(t, err)
-	require.True(t, info.Swarm.ControlAvailable, "a Swarm manager is required")
+	require.True(t, info.Info.Swarm.ControlAvailable, "a Swarm manager is required")
 
 	cfg := config.DefaultConfig()
 	cfg.DockerHost = host
@@ -44,7 +44,7 @@ func TestSwarmIntegration(t *testing.T) {
 	listed, err := nodes.ListNodes(ctx)
 	require.NoError(t, err)
 	require.NotEmpty(t, listed)
-	managerID := info.Swarm.NodeID
+	managerID := info.Info.Swarm.NodeID
 	node, err := nodes.InspectNode(ctx, managerID)
 	require.NoError(t, err)
 	require.Equal(t, "manager", node["Role"])
@@ -53,10 +53,14 @@ func TestSwarmIntegration(t *testing.T) {
 	t.Cleanup(func() {
 		cleanup, stop := context.WithTimeout(context.Background(), 10*time.Second)
 		defer stop()
-		current, _, err := engine.NodeInspectWithRaw(cleanup, managerID)
-		if err == nil && current.Spec.Availability != dockerswarm.NodeAvailabilityActive {
-			current.Spec.Availability = dockerswarm.NodeAvailabilityActive
-			err = engine.NodeUpdate(cleanup, managerID, current.Version, current.Spec)
+		current, err := engine.NodeInspect(cleanup, managerID, client.NodeInspectOptions{})
+		if err == nil && current.Node.Spec.Availability != dockerswarm.NodeAvailabilityActive {
+			current.Node.Spec.Availability = dockerswarm.NodeAvailabilityActive
+			options := client.NodeUpdateOptions{
+				Version: current.Node.Version,
+				Spec:    current.Node.Spec,
+			}
+			_, err = engine.NodeUpdate(cleanup, managerID, options)
 		}
 		if err != nil {
 			t.Errorf("restore manager availability: %v", err)
@@ -69,23 +73,28 @@ func TestSwarmIntegration(t *testing.T) {
 
 	name := fmt.Sprintf("whaletui-swarm-test-%d", time.Now().UnixNano())
 	var replicas uint64 = 1
-	fixture, err := engine.ServiceCreate(ctx, dockerswarm.ServiceSpec{
+	spec := dockerswarm.ServiceSpec{
 		Annotations: dockerswarm.Annotations{Name: name},
-		Mode:        dockerswarm.ServiceMode{Replicated: &dockerswarm.ReplicatedService{Replicas: &replicas}},
+		Mode: dockerswarm.ServiceMode{
+			Replicated: &dockerswarm.ReplicatedService{Replicas: &replicas},
+		},
 		TaskTemplate: dockerswarm.TaskSpec{
 			ContainerSpec: &dockerswarm.ContainerSpec{
 				Image:   "alpine:3.22",
 				Command: []string{"/bin/sh", "-c"},
-				Args:    []string{"echo swarm-fixture-stdout; echo swarm-fixture-stderr >&2; exec sleep 120"},
+				Args: []string{
+					"echo swarm-fixture-stdout; echo swarm-fixture-stderr >&2; exec sleep 120",
+				},
 			},
 			Placement: &dockerswarm.Placement{Constraints: []string{"node.id == " + managerID}},
 		},
-	}, dockerswarm.ServiceCreateOptions{})
+	}
+	fixture, err := engine.ServiceCreate(ctx, client.ServiceCreateOptions{Spec: spec})
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		cleanup, stop := context.WithTimeout(context.Background(), 10*time.Second)
 		defer stop()
-		_ = engine.ServiceRemove(cleanup, fixture.ID)
+		_, _ = engine.ServiceRemove(cleanup, fixture.ID, client.ServiceRemoveOptions{})
 	})
 	service, err := services.InspectService(ctx, fixture.ID)
 	require.NoError(t, err)
@@ -105,16 +114,17 @@ func TestSwarmIntegration(t *testing.T) {
 	}, 35*time.Second, 250*time.Millisecond)
 	require.Eventually(t, func() bool {
 		output, err := services.GetServiceLogs(ctx, fixture.ID)
-		return err == nil && strings.Contains(output, "swarm-fixture-stdout") && strings.Contains(output, "swarm-fixture-stderr")
+		return err == nil && strings.Contains(output, "swarm-fixture-stdout") &&
+			strings.Contains(output, "swarm-fixture-stderr")
 	}, 15*time.Second, 250*time.Millisecond)
 
-	current, _, err := engine.ServiceInspectWithRaw(ctx, fixture.ID, dockerswarm.ServiceInspectOptions{})
+	current, err := engine.ServiceInspect(ctx, fixture.ID, client.ServiceInspectOptions{})
 	require.NoError(t, err)
-	current.Spec.Labels = map[string]string{"whaletui.integration": "updated"}
-	require.NoError(t, services.UpdateService(ctx, fixture.ID, current.Spec))
+	current.Service.Spec.Labels = map[string]string{"whaletui.integration": "updated"}
+	require.NoError(t, services.UpdateService(ctx, fixture.ID, current.Service.Spec))
 	service, err = services.InspectService(ctx, fixture.ID)
 	require.NoError(t, err)
-	require.Equal(t, current.Spec.Labels, service["Labels"])
+	require.Equal(t, current.Service.Spec.Labels, service["Labels"])
 
 	t.Run("dashboard service logs and scaling", func(t *testing.T) {
 		dashboard := application.GetUI()
@@ -144,9 +154,9 @@ func TestSwarmIntegration(t *testing.T) {
 		terminal.QueueEvent(tcell.NewEventKey(tcell.KeyTab, 0, tcell.ModNone))
 		terminal.QueueEvent(tcell.NewEventKey(tcell.KeyEnter, 0, tcell.ModNone))
 		require.Eventually(t, func() bool {
-			service, _, err := engine.ServiceInspectWithRaw(ctx, fixture.ID, dockerswarm.ServiceInspectOptions{})
-			return err == nil && service.Spec.Mode.Replicated != nil &&
-				service.Spec.Mode.Replicated.Replicas != nil && *service.Spec.Mode.Replicated.Replicas == 1
+			service, err := engine.ServiceInspect(ctx, fixture.ID, client.ServiceInspectOptions{})
+			mode := service.Service.Spec.Mode.Replicated
+			return err == nil && mode != nil && mode.Replicas != nil && *mode.Replicas == 1
 		}, 8*time.Second, 30*time.Millisecond)
 		pages := dashboard.GetPages().(*tview.Pages)
 		require.Eventually(t, func() bool {
@@ -162,7 +172,7 @@ func TestSwarmIntegration(t *testing.T) {
 	})
 
 	require.NoError(t, services.RemoveService(ctx, fixture.ID))
-	_, _, err = engine.ServiceInspectWithRaw(ctx, fixture.ID, dockerswarm.ServiceInspectOptions{})
+	_, err = engine.ServiceInspect(ctx, fixture.ID, client.ServiceInspectOptions{})
 	require.True(t, errdefs.IsNotFound(err), "expected the fixture service to be gone, got %v", err)
 
 	t.Run("remove fixture worker", func(t *testing.T) {
@@ -178,7 +188,12 @@ func TestSwarmIntegration(t *testing.T) {
 			return err == nil && worker["Status"] == "down"
 		}, 20*time.Second, 500*time.Millisecond)
 		require.NoError(t, nodes.RemoveNode(ctx, workerID, false))
-		_, _, err = engine.NodeInspectWithRaw(ctx, workerID)
-		require.True(t, errdefs.IsNotFound(err), "expected the fixture worker to be gone, got %v", err)
+		_, err = engine.NodeInspect(ctx, workerID, client.NodeInspectOptions{})
+		require.True(
+			t,
+			errdefs.IsNotFound(err),
+			"expected the fixture worker to be gone, got %v",
+			err,
+		)
 	})
 }

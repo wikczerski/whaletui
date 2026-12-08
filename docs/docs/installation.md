@@ -13,7 +13,7 @@ This guide will walk you through installing WhaleTUI on your system. WhaleTUI is
 Before installing WhaleTUI, ensure you have the following prerequisites:
 
 - **Docker**: WhaleTUI requires Docker to be installed and running on your system
-- **Go 1.25+**: Required for building from source
+- **Go 1.26.11 or later**: Required for building from source
 - **Git**: For cloning the repository
 
 ## Installation Methods

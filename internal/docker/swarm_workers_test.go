@@ -13,7 +13,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/docker/docker/client"
+	"github.com/moby/moby/client"
 	"github.com/stretchr/testify/require"
 	"github.com/wikczerski/whaletui/internal/config"
 	dockertypes "github.com/wikczerski/whaletui/internal/docker/types"
@@ -47,10 +47,11 @@ func TestSwarmWorkerVerifiesEndpointAndContainer(t *testing.T) {
 		}
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})
-	workerClient, err := client.NewClientWithOpts(client.WithHost("tcp://worker.example:2376"),
+	workerClient, err := client.New(client.WithHost("tcp://worker.example:2376"),
 		client.WithScheme("https"), client.WithHTTPClient(&http.Client{Transport: transport}))
 	require.NoError(t, err)
-	worker := createDockerClientInstance(workerClient, &config.Config{}, logger.GetLogger(), nil)
+	clients := sdkClients{api: workerClient, pull: workerClient}
+	worker := createDockerClientInstance(clients, &config.Config{}, logger.GetLogger())
 
 	manager := &Client{
 		cfg: &config.Config{SwarmNodes: map[string]config.SwarmNodeEndpoint{

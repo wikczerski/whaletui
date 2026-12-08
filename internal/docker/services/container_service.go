@@ -7,9 +7,8 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/docker/docker/api/types"
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/client"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/client"
 	domaintypes "github.com/wikczerski/whaletui/internal/docker/types"
 	"github.com/wikczerski/whaletui/internal/docker/utils"
 )
@@ -48,21 +47,21 @@ func (s *ContainerService) InspectContainer(
 	ctx context.Context,
 	id string,
 ) (map[string]any, error) {
-	container, err := s.cli.ContainerInspect(ctx, id)
+	result, err := s.cli.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("container inspect failed %s: %w", id, err)
 	}
 
-	return utils.MarshalToMap(container)
+	return utils.MarshalToMap(result.Container)
 }
 
 // GetContainerLogs retrieves container logs
 func (s *ContainerService) GetContainerLogs(ctx context.Context, id string) (string, error) {
-	info, err := s.cli.ContainerInspect(ctx, id)
+	info, err := s.cli.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
 	if err != nil {
 		return "", fmt.Errorf("inspect container log format %s: %w", id, err)
 	}
-	logs, err := s.cli.ContainerLogs(ctx, id, container.LogsOptions{
+	logs, err := s.cli.ContainerLogs(ctx, id, client.ContainerLogsOptions{
 		ShowStdout: true,
 		ShowStderr: true,
 		Timestamps: true,
@@ -78,7 +77,7 @@ func (s *ContainerService) GetContainerLogs(ctx context.Context, id string) (str
 		}
 	}()
 
-	return readDockerOutput(logs, info.Config != nil && info.Config.Tty)
+	return readDockerOutput(logs, info.Container.Config != nil && info.Container.Config.Tty)
 }
 
 // GetContainerStats gets container stats
@@ -86,7 +85,8 @@ func (s *ContainerService) GetContainerStats(
 	ctx context.Context,
 	id string,
 ) (container.StatsResponse, error) {
-	stats, err := s.cli.ContainerStats(ctx, id, false)
+	options := client.ContainerStatsOptions{IncludePreviousSample: true}
+	stats, err := s.cli.ContainerStats(ctx, id, options)
 	if err != nil {
 		return container.StatsResponse{}, fmt.Errorf("failed to get container stats: %w", err)
 	}
@@ -105,7 +105,8 @@ func (s *ContainerService) GetContainerStats(
 
 // StartContainer starts a container
 func (s *ContainerService) StartContainer(ctx context.Context, id string) error {
-	return s.cli.ContainerStart(ctx, id, container.StartOptions{})
+	_, err := s.cli.ContainerStart(ctx, id, client.ContainerStartOptions{})
+	return err
 }
 
 // StopContainer stops a container
@@ -115,7 +116,8 @@ func (s *ContainerService) StopContainer(
 	timeout *time.Duration,
 ) error {
 	opts := utils.BuildStopOptions(timeout)
-	return s.cli.ContainerStop(ctx, id, opts)
+	_, err := s.cli.ContainerStop(ctx, id, opts)
+	return err
 }
 
 // RestartContainer restarts a container
@@ -125,12 +127,13 @@ func (s *ContainerService) RestartContainer(
 	timeout *time.Duration,
 ) error {
 	opts := utils.BuildStopOptions(timeout)
-	return s.cli.ContainerRestart(ctx, id, opts)
+	_, err := s.cli.ContainerRestart(ctx, id, client.ContainerRestartOptions(opts))
+	return err
 }
 
 // RemoveContainer removes a container
 func (s *ContainerService) RemoveContainer(ctx context.Context, id string, force bool) error {
-	opts := container.RemoveOptions{
+	opts := client.ContainerRemoveOptions{
 		Force: force,
 	}
 
@@ -138,7 +141,8 @@ func (s *ContainerService) RemoveContainer(ctx context.Context, id string, force
 		return err
 	}
 
-	return s.cli.ContainerRemove(ctx, id, opts)
+	_, err := s.cli.ContainerRemove(ctx, id, opts)
+	return err
 }
 
 // ExecContainer executes a command in a running container and returns the output
@@ -160,8 +164,8 @@ func (s *ContainerService) ExecContainer(
 func (s *ContainerService) AttachContainer(
 	ctx context.Context,
 	id string,
-) (types.HijackedResponse, error) {
-	attachConfig := container.AttachOptions{
+) (client.HijackedResponse, error) {
+	attachConfig := client.ContainerAttachOptions{
 		Stream: true,
 		Stdin:  true,
 		Stdout: true,
@@ -170,15 +174,15 @@ func (s *ContainerService) AttachContainer(
 	}
 
 	if err := utils.ValidateID(id, "container ID"); err != nil {
-		return types.HijackedResponse{}, err
+		return client.HijackedResponse{}, err
 	}
 
 	response, err := s.cli.ContainerAttach(ctx, id, attachConfig)
 	if err != nil {
-		return types.HijackedResponse{}, fmt.Errorf("failed to attach to container: %w", err)
+		return client.HijackedResponse{}, fmt.Errorf("failed to attach to container: %w", err)
 	}
 
-	return response, nil
+	return response.HijackedResponse, nil
 }
 
 // Helper methods
@@ -187,8 +191,8 @@ func (s *ContainerService) getContainerList(
 	ctx context.Context,
 	all bool,
 ) ([]container.Summary, error) {
-	opts := container.ListOptions{All: all}
-	return s.cli.ContainerList(ctx, opts)
+	result, err := s.cli.ContainerList(ctx, client.ContainerListOptions{All: all})
+	return result.Items, err
 }
 
 func (s *ContainerService) convertToContainers(
@@ -209,7 +213,7 @@ func (s *ContainerService) convertContainer(cont *container.Summary) domaintypes
 		Name:    cont.Names[0][1:], // Remove leading slash
 		Image:   cont.Image,
 		Status:  cont.Status,
-		State:   cont.State,
+		State:   string(cont.State),
 		Created: time.Unix(cont.Created, 0),
 		Ports:   ports,
 		Size:    "", // Size is not available in ContainerList
@@ -220,33 +224,26 @@ func (s *ContainerService) createExecInstance(
 	ctx context.Context,
 	id string,
 	command []string,
-) (*container.ExecCreateResponse, error) {
-	execConfig := container.ExecOptions{
+) (client.ExecCreateResult, error) {
+	execConfig := client.ExecCreateOptions{
 		Cmd:          command,
-		Tty:          false,
-		AttachStdin:  false,
 		AttachStdout: true,
 		AttachStderr: true,
-		Detach:       false,
 	}
 
-	execResp, err := s.cli.ContainerExecCreate(ctx, id, execConfig)
+	execResp, err := s.cli.ExecCreate(ctx, id, execConfig)
 	if err != nil {
-		return nil, fmt.Errorf("failed to create exec instance: %w", err)
+		return client.ExecCreateResult{}, fmt.Errorf("failed to create exec instance: %w", err)
 	}
 
-	return &execResp, nil
+	return execResp, nil
 }
 
 func (s *ContainerService) executeAndCollectOutput(
 	ctx context.Context,
 	execID string,
 ) (string, error) {
-	attachConfig := container.ExecStartOptions{
-		Tty: false,
-	}
-
-	hijackedResp, err := s.cli.ContainerExecAttach(ctx, execID, attachConfig)
+	hijackedResp, err := s.cli.ExecAttach(ctx, execID, client.ExecAttachOptions{})
 	if err != nil {
 		return "", fmt.Errorf("failed to attach to exec instance: %w", err)
 	}
@@ -259,7 +256,7 @@ func (s *ContainerService) executeAndCollectOutput(
 	if err != nil {
 		return output, err
 	}
-	result, err := s.cli.ContainerExecInspect(ctx, execID)
+	result, err := s.cli.ExecInspect(ctx, execID, client.ExecInspectOptions{})
 	if err != nil {
 		return output, fmt.Errorf("inspect exec result: %w", err)
 	}

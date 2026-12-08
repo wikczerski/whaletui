@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/moby/moby/client"
 	"github.com/wikczerski/whaletui/internal/config"
 )
 
@@ -44,7 +45,7 @@ func (c *Client) RunWorkflow(ctx context.Context, args []string, stdin io.Reader
 func (c *Client) verifyWorkflowEngine(ctx context.Context, endpoint []string) error {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	info, err := c.cli.Info(ctx)
+	info, err := c.cli.Info(ctx, client.InfoOptions{})
 	if err != nil {
 		return fmt.Errorf("check dashboard engine identity: %w", err)
 	}
@@ -57,7 +58,7 @@ func (c *Client) verifyWorkflowEngine(ctx context.Context, endpoint []string) er
 	if err := runDockerCLI(ctx, append(append([]string(nil), endpoint...), "info", "--format", "{{.ID}}"), nil, &actual, &stderr); err != nil {
 		return fmt.Errorf("check Docker CLI engine identity: %w %s", err, strings.TrimSpace(stderr.String()))
 	}
-	if info.ID == "" || strings.TrimSpace(actual.String()) != info.ID {
+	if info.Info.ID == "" || strings.TrimSpace(actual.String()) != info.Info.ID {
 		return errors.New("Docker CLI resolved a different engine from the dashboard")
 	}
 	return nil

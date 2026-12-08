@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	containerapi "github.com/docker/docker/api/types/container"
+	containerapi "github.com/moby/moby/api/types/container"
 	"github.com/wikczerski/whaletui/internal/docker"
 	"github.com/wikczerski/whaletui/internal/docker/services"
 	dockertypes "github.com/wikczerski/whaletui/internal/docker/types"

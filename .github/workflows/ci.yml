@@ -13,16 +13,15 @@ jobs:
     strategy:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
-        go-version: [1.25.3]
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Set up Go ${{ matrix.go-version }}
+      - name: Set up Go
         uses: actions/setup-go@v4
         with:
-          go-version: ${{ matrix.go-version }}
+          go-version-file: go.mod
 
       - name: Cache Go modules
         uses: actions/cache@v3
@@ -56,7 +55,6 @@ jobs:
         run: |
           echo "Go version: $(go version)"
           echo "Go module version: $(go list -m -f '{{.GoVersion}}')"
-          echo "Ensuring golangci-lint compatibility with Go 1.25"
 
   lint:
     name: Lint
@@ -68,7 +66,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v4
         with:
-          go-version: '1.25.3'
+          go-version-file: go.mod
 
       - name: Cache Go modules
         uses: actions/cache@v3
@@ -85,22 +83,21 @@ jobs:
         run: |
           echo "Verifying Go modules..."
           go mod verify
-          go list -m all | head -10
           echo "Go modules verified successfully"
 
       - name: Install and verify golangci-lint
         run: |
-          echo "Installing golangci-lint v2.4.0 on Linux system..."
+          echo "Installing golangci-lint v2.15.0 on Linux system..."
 
-          # Install golangci-lint v2.4.0 using the official install script
-          curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/HEAD/install.sh | sh -s -- -b $(go env GOPATH)/bin v2.4.0
+          # Install golangci-lint v2.15.0 using the official install script
+          curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/v2.15.0/install.sh | sh -s -- -b $(go env GOPATH)/bin v2.15.0
 
           # Verify installation
           if command -v golangci-lint &> /dev/null; then
             echo "golangci-lint version: $(golangci-lint --version)"
-            echo "✓ Successfully installed golangci-lint v2.4.0"
+            echo "✓ Successfully installed golangci-lint v2.15.0"
           else
-            echo "ERROR: Failed to install golangci-lint v2.4.0"
+            echo "ERROR: Failed to install golangci-lint v2.15.0"
             exit 1
           fi
 
@@ -117,7 +114,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v4
         with:
-          go-version: '1.25.3'
+          go-version-file: go.mod
 
       - name: Cache Go modules
         uses: actions/cache@v3
@@ -172,7 +169,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v4
         with:
-          go-version: '1.25.3'
+          go-version-file: go.mod
 
       - name: Configure Go environment for better network resilience
         run: |

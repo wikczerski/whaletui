@@ -10,9 +10,8 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/docker/docker/api/types"
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/client"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/client"
 	"github.com/wikczerski/whaletui/internal/config"
 	"github.com/wikczerski/whaletui/internal/docker/dockerssh"
 	"github.com/wikczerski/whaletui/internal/docker/services"
@@ -112,11 +111,11 @@ func (c *Client) GetInfo(ctx context.Context) (map[string]any, error) {
 		return nil, errors.New("docker client not initialized")
 	}
 
-	info, err := c.cli.Info(ctx)
+	info, err := c.cli.Info(ctx, client.InfoOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("docker info failed: %w", err)
 	}
-	return utils.MarshalToMap(info)
+	return utils.MarshalToMap(info.Info)
 }
 
 // InspectContainer inspects a container
@@ -253,9 +252,9 @@ func (c *Client) ExecContainer(
 }
 
 // AttachContainer attaches to a running container
-func (c *Client) AttachContainer(ctx context.Context, id string) (types.HijackedResponse, error) {
+func (c *Client) AttachContainer(ctx context.Context, id string) (client.HijackedResponse, error) {
 	if c.Container == nil {
-		return types.HijackedResponse{}, fmt.Errorf("container service not initialized")
+		return client.HijackedResponse{}, fmt.Errorf("container service not initialized")
 	}
 	return c.Container.AttachContainer(ctx, id)
 }

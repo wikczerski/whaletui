@@ -6,7 +6,8 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/docker/docker/errdefs"
+	"github.com/containerd/errdefs"
+	"github.com/moby/moby/client"
 	dockertypes "github.com/wikczerski/whaletui/internal/docker/types"
 )
 
@@ -53,7 +54,10 @@ func (c *Client) SwarmTaskEngine(ctx context.Context, task dockertypes.SwarmTask
 
 func (c *Client) getSwarmWorker(ctx context.Context, nodeID string) (*Client, error) {
 	if !c.HasSwarmNodeEndpoint(nodeID) {
-		return nil, fmt.Errorf("configure a Docker endpoint for Swarm node %s to use container actions", nodeID)
+		return nil, fmt.Errorf(
+			"configure a Docker endpoint for Swarm node %s to use container actions",
+			nodeID,
+		)
 	}
 	pool := &c.workers
 	pool.mu.Lock()
@@ -125,18 +129,28 @@ func (p *swarmWorkerPool) close() error {
 }
 
 func (c *Client) verifySwarmNode(ctx context.Context, nodeID string) error {
-	info, err := c.cli.Info(ctx)
+	info, err := c.cli.Info(ctx, client.InfoOptions{})
 	if err != nil {
 		return fmt.Errorf("verify Docker endpoint for Swarm node %s: %w", nodeID, err)
 	}
-	if info.Swarm.NodeID != nodeID {
-		return fmt.Errorf("Docker endpoint reports Swarm node %q, expected %q", info.Swarm.NodeID, nodeID)
+	actualNodeID := info.Info.Swarm.NodeID
+	if actualNodeID != nodeID {
+		return fmt.Errorf(
+			"expected Swarm node %q, Docker endpoint reports %q",
+			nodeID,
+			actualNodeID,
+		)
 	}
 	return nil
 }
 
 func (c *Client) verifySwarmContainer(ctx context.Context, task dockertypes.SwarmTask) error {
-	info, err := c.cli.ContainerInspect(ctx, task.ContainerID)
+	inspected, err := c.cli.ContainerInspect(
+		ctx,
+		task.ContainerID,
+		client.ContainerInspectOptions{},
+	)
+	info := inspected.Container
 	if errdefs.IsNotFound(err) {
 		return ErrStaleSwarmTask
 	}

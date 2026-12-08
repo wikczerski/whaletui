@@ -2,7 +2,6 @@ package services
 
 import (
 	"context"
-	"crypto/tls"
 	"encoding/base64"
 	"io"
 	"log/slog"
@@ -14,8 +13,9 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/docker/docker/api/types/registry"
-	"github.com/docker/docker/client"
+	"github.com/moby/moby/api/pkg/authconfig"
+	"github.com/moby/moby/api/types/registry"
+	"github.com/moby/moby/client"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -57,7 +57,7 @@ func TestPullImageUsesOnlyMatchingRegistryCredentials(t *testing.T) {
 		}
 		assert.True(t, strings.HasSuffix(r.URL.Path, "/images/create"))
 		token := r.Header.Get(registry.AuthHeader)
-		auth, err := registry.DecodeAuthConfig(token)
+		auth, err := authconfig.Decode(token)
 		if !assert.NoError(t, err) {
 			return &http.Response{StatusCode: http.StatusBadRequest, Body: http.NoBody}, nil
 		}
@@ -69,18 +69,19 @@ func TestPullImageUsesOnlyMatchingRegistryCredentials(t *testing.T) {
 			// A daemon error can include the supplied credentials.
 			body = `{"error":"rejected test-secret:with-colon"}`
 		} else {
-			assert.Empty(t, auth)
+			assert.Empty(t, *auth)
 		}
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})
-	dockerClient, err := client.NewClientWithOpts(
+	dockerClient, err := client.New(
 		client.WithHost("tcp://daemon.example:2376"),
+		client.WithScheme("https"),
 		client.WithHTTPClient(&http.Client{Transport: transport}),
 	)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = dockerClient.Close() })
 
-	service := NewImageService(dockerClient, slog.Default(), &tls.Config{MinVersion: tls.VersionTLS12}, false)
+	service := NewImageService(dockerClient, dockerClient, slog.Default(), true)
 	err = service.PullImage(context.Background(), "registry.example:5000/project/image:v1")
 	require.ErrorContains(t, err, "rejected [redacted]")
 	assert.NotContains(t, err.Error(), "test-secret")
@@ -93,11 +94,11 @@ func TestPullRefusesCredentialsOverPlainTCP(t *testing.T) {
 	t.Setenv("DOCKER_CONFIG", dir)
 	content := `{"auths":{"https://index.docker.io/v1/":{"identitytoken":"test-token"}}}`
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.json"), []byte(content), 0o600))
-	dockerClient, err := client.NewClientWithOpts(client.WithHost("tcp://127.0.0.1:1"))
+	dockerClient, err := client.New(client.WithHost("tcp://127.0.0.1:1"))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = dockerClient.Close() })
 
-	service := NewImageService(dockerClient, slog.Default(), nil, false)
+	service := NewImageService(dockerClient, dockerClient, slog.Default(), false)
 	require.ErrorContains(t, service.PullImage(context.Background(), "alpine"), "registry credentials require")
 }
 

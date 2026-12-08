@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	dockerclient "github.com/docker/docker/client"
+	dockerclient "github.com/moby/moby/client"
 	"github.com/wikczerski/whaletui/internal/config"
 	"github.com/wikczerski/whaletui/internal/docker/dockerssh"
 )
@@ -98,9 +98,7 @@ func openSwarmWorker(ctx context.Context, endpoint config.SwarmNodeEndpoint, log
 		return nil, errors.New("credentials in Swarm node URLs are unsupported; SSH key paths require ssh://")
 	}
 
-	opts := []dockerclient.Opt{
-		dockerclient.WithAPIVersionNegotiation(), dockerclient.WithTimeout(10 * time.Second),
-	}
+	opts := []dockerclient.Opt{dockerclient.WithTimeout(10 * time.Second)}
 	switch address.Scheme {
 	case "unix":
 		if address.Host != "" || !strings.HasPrefix(address.Path, "/") || endpoint.TLSPath != "" {
@@ -125,11 +123,11 @@ func openSwarmWorker(ctx context.Context, endpoint config.SwarmNodeEndpoint, log
 		return nil, errors.New("use SSH, verified TLS, or a local Docker socket for the Swarm node endpoint")
 	}
 	opts = append([]dockerclient.Opt{dockerclient.WithHost(endpoint.Host)}, opts...)
-	cli, err := dockerclient.NewClientWithOpts(opts...)
+	clients, err := newSDKClients(opts, false)
 	if err != nil {
 		return nil, fmt.Errorf("create Swarm node client: %w", err)
 	}
-	return createDockerClientInstance(cli, cfg, log, nil), nil
+	return createDockerClientInstance(clients, cfg, log), nil
 }
 
 func openSwarmWorkerSSH(

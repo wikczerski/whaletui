@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/binary"
 	"fmt"
 	"io"
 	"log/slog"
@@ -13,19 +14,18 @@ import (
 	"testing"
 	"time"
 
-	"github.com/docker/docker/api/types"
-	"github.com/docker/docker/client"
-	"github.com/docker/docker/pkg/stdcopy"
+	"github.com/moby/moby/api/pkg/stdcopy"
+	"github.com/moby/moby/client"
 	"github.com/stretchr/testify/require"
 )
 
 func TestContainerTerminalOutput(t *testing.T) {
 	var framing, stdout, stderr bytes.Buffer
-	_, err := stdcopy.NewStdWriter(&framing, stdcopy.Stdout).Write([]byte("output"))
-	require.NoError(t, err)
-	_, err = stdcopy.NewStdWriter(&framing, stdcopy.Stderr).Write([]byte("error"))
-	require.NoError(t, err)
-	multiplexed := ContainerTerminal{response: types.HijackedResponse{Reader: bufio.NewReader(&framing)}}
+	writeDockerStreamFrame(&framing, stdcopy.Stdout, "output")
+	writeDockerStreamFrame(&framing, stdcopy.Stderr, "error")
+	multiplexed := ContainerTerminal{
+		response: client.HijackedResponse{Reader: bufio.NewReader(&framing)},
+	}
 	require.NoError(t, multiplexed.CopyOutput(&stdout, &stderr))
 	require.Equal(t, "output", stdout.String())
 	require.Equal(t, "error", stderr.String())
@@ -33,11 +33,22 @@ func TestContainerTerminalOutput(t *testing.T) {
 	stdout.Reset()
 	stderr.Reset()
 	raw := ContainerTerminal{
-		tty: true, response: types.HijackedResponse{Reader: bufio.NewReader(strings.NewReader("\x1b[32mλ\x1b[0m"))},
+		tty: true,
+		response: client.HijackedResponse{
+			Reader: bufio.NewReader(strings.NewReader("\x1b[32mλ\x1b[0m")),
+		},
 	}
 	require.NoError(t, raw.CopyOutput(&stdout, &stderr))
 	require.Equal(t, "\x1b[32mλ\x1b[0m", stdout.String())
 	require.Empty(t, stderr.String())
+}
+
+func writeDockerStreamFrame(wire *bytes.Buffer, stream stdcopy.StdType, data string) {
+	var header [8]byte
+	header[0] = byte(stream)
+	binary.BigEndian.PutUint32(header[4:], uint32(len(data)))
+	wire.Write(header[:])
+	wire.WriteString(data)
 }
 
 func TestAttachTerminalCancelsUpgrade(t *testing.T) {
@@ -57,7 +68,13 @@ func TestAttachTerminalCancelsUpgrade(t *testing.T) {
 			switch request.URL.Path {
 			case "/v1.51/containers/fixture/json":
 				body := `{"State":{"Running":true},"Config":{"Tty":true,"OpenStdin":true}}`
-				_, _ = fmt.Fprintf(server, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s", len(body), body)
+				_, _ = fmt.Fprintf(
+					server,
+					"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"+
+						"Content-Length: %d\r\nConnection: close\r\n\r\n%s",
+					len(body),
+					body,
+				)
 			case "/v1.51/containers/fixture/attach":
 				if request.URL.Query().Get("stdin") != "1" {
 					t.Error("attach did not request stdin")
@@ -71,9 +88,9 @@ func TestAttachTerminalCancelsUpgrade(t *testing.T) {
 		}()
 		return local, nil
 	}
-	engine, err := client.NewClientWithOpts(
+	engine, err := client.New(
 		client.WithHost("tcp://fixture:2375"),
-		client.WithVersion("1.51"),
+		client.WithAPIVersion("1.51"),
 		client.WithDialContext(dial),
 	)
 	require.NoError(t, err)

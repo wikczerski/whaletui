@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 
-	dockertypes "github.com/docker/docker/api/types/container"
+	dockertypes "github.com/moby/moby/api/types/container"
 	"github.com/wikczerski/whaletui/internal/domains/container"
 )
 

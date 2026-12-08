@@ -10,10 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/docker/docker/api/types/filters"
-	"github.com/docker/docker/api/types/swarm"
-	"github.com/docker/docker/client"
 	"github.com/gdamore/tcell/v2"
+	"github.com/moby/moby/api/types/swarm"
+	"github.com/moby/moby/client"
 	"github.com/rivo/tview"
 	"github.com/stretchr/testify/require"
 	"github.com/wikczerski/whaletui/internal/config"
@@ -26,20 +25,23 @@ func TestSwarmTaskContainerActionsIntegration(t *testing.T) {
 	host := os.Getenv("WHALETUI_TEST_SWARM_HOST")
 	workerHost := os.Getenv("WHALETUI_TEST_SWARM_TASK_WORKER_HOST")
 	if host == "" || workerHost == "" {
-		t.Skip("set WHALETUI_TEST_SWARM_HOST and WHALETUI_TEST_SWARM_TASK_WORKER_HOST to a disposable two-node Swarm with alpine:3.22")
+		t.Skip(
+			"set WHALETUI_TEST_SWARM_HOST and WHALETUI_TEST_SWARM_TASK_WORKER_HOST " +
+				"to a disposable two-node Swarm with alpine:3.22",
+		)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	manager := newTaskTestEngine(t, host)
 	worker := newTaskTestEngine(t, workerHost)
-	managerInfo, err := manager.Info(ctx)
+	managerInfo, err := manager.Info(ctx, client.InfoOptions{})
 	require.NoError(t, err)
-	workerInfo, err := worker.Info(ctx)
+	workerInfo, err := worker.Info(ctx, client.InfoOptions{})
 	require.NoError(t, err)
-	require.True(t, managerInfo.Swarm.ControlAvailable)
-	require.NotEmpty(t, workerInfo.Swarm.NodeID)
-	require.NotEqual(t, managerInfo.Swarm.NodeID, workerInfo.Swarm.NodeID)
-	workerID := workerInfo.Swarm.NodeID
+	require.True(t, managerInfo.Info.Swarm.ControlAvailable)
+	require.NotEmpty(t, workerInfo.Info.Swarm.NodeID)
+	require.NotEqual(t, managerInfo.Info.Swarm.NodeID, workerInfo.Info.Swarm.NodeID)
+	workerID := workerInfo.Info.Swarm.NodeID
 
 	cfg := config.DefaultConfig()
 	cfg.DockerHost = host
@@ -50,30 +52,54 @@ func TestSwarmTaskContainerActionsIntegration(t *testing.T) {
 	defer dashboardApp.Shutdown()
 
 	name := fmt.Sprintf("whaletui-task-%x", time.Now().UnixNano())
-	service, err := manager.ServiceCreate(ctx, swarm.ServiceSpec{
+	service, err := manager.ServiceCreate(ctx, client.ServiceCreateOptions{Spec: swarm.ServiceSpec{
 		Annotations: swarm.Annotations{Name: name},
 		Mode:        swarm.ServiceMode{Global: &swarm.GlobalService{}},
 		TaskTemplate: swarm.TaskSpec{ContainerSpec: &swarm.ContainerSpec{
-			Image:     "alpine:3.22",
-			Command:   []string{"/bin/sh", "-c"},
-			Args:      []string{`echo whaletui-task-log; while IFS= read -r line; do printf 'whaletui-response:%s\n' "$line"; stty size; done`},
+			Image:   "alpine:3.22",
+			Command: []string{"/bin/sh", "-c"},
+			Args: []string{
+				`echo whaletui-task-log; while IFS= read -r line; do ` +
+					`printf 'whaletui-response:%s\n' "$line"; stty size; done`,
+			},
 			TTY:       true,
 			OpenStdin: true,
 		}},
-	}, swarm.ServiceCreateOptions{})
+	}})
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		cleanup, stop := context.WithTimeout(context.Background(), 10*time.Second)
 		defer stop()
-		if err := manager.ServiceRemove(cleanup, service.ID); err != nil {
+		if _, err := manager.ServiceRemove(
+			cleanup,
+			service.ID,
+			client.ServiceRemoveOptions{},
+		); err != nil {
 			t.Errorf("remove fixture service: %v", err)
 		}
 	})
-	managerTask := waitForRunningTask(t, ctx, manager, service.ID, managerInfo.Swarm.NodeID, "")
+	managerTask := waitForRunningTask(
+		t,
+		ctx,
+		manager,
+		service.ID,
+		managerInfo.Info.Swarm.NodeID,
+		"",
+	)
 	workerTask := waitForRunningTask(t, ctx, manager, service.ID, workerID, "")
-	managerContainer, err := manager.ContainerInspect(ctx, managerTask.Status.ContainerStatus.ContainerID)
+	managerContainerID := managerTask.Status.ContainerStatus.ContainerID
+	managerContainer, err := manager.ContainerInspect(
+		ctx,
+		managerContainerID,
+		client.ContainerInspectOptions{},
+	)
 	require.NoError(t, err)
-	workerContainer, err := worker.ContainerInspect(ctx, workerTask.Status.ContainerStatus.ContainerID)
+	workerContainerID := workerTask.Status.ContainerStatus.ContainerID
+	workerContainer, err := worker.ContainerInspect(
+		ctx,
+		workerContainerID,
+		client.ContainerInspectOptions{},
+	)
 	require.NoError(t, err)
 
 	dashboard := dashboardApp.GetUI()
@@ -122,7 +148,7 @@ func TestSwarmTaskContainerActionsIntegration(t *testing.T) {
 	}
 
 	selectTask(managerTask.ID)
-	verifyTaskExec(t, terminal, pages, screen, managerContainer.Config.Hostname)
+	verifyTaskExec(t, terminal, pages, screen, managerContainer.Container.Config.Hostname)
 	originalWorkerTask := selectTask(workerTask.ID)
 	sendTaskKey(terminal, tcell.KeyRune, 'l')
 	require.Eventually(t, func() bool {
@@ -137,7 +163,7 @@ func TestSwarmTaskContainerActionsIntegration(t *testing.T) {
 	}, 8*time.Second, 40*time.Millisecond)
 	sendTaskKey(terminal, tcell.KeyEscape, 0)
 	selectTask(workerTask.ID)
-	verifyTaskExec(t, terminal, pages, screen, workerContainer.Config.Hostname)
+	verifyTaskExec(t, terminal, pages, screen, workerContainer.Container.Config.Hostname)
 	selectTask(workerTask.ID)
 	verifyWorkerTaskAttach(t, ctx, dashboardApp.services, originalWorkerTask)
 
@@ -147,9 +173,15 @@ func TestSwarmTaskContainerActionsIntegration(t *testing.T) {
 	}, 6*time.Second, 40*time.Millisecond)
 	sendTaskKey(terminal, tcell.KeyEnter, 0)
 	replacement := waitForRunningTask(t, ctx, manager, service.ID, workerID, workerTask.ID)
-	require.NotEqual(t, workerContainer.ID, replacement.Status.ContainerStatus.ContainerID)
+	require.NotEqual(
+		t,
+		workerContainer.Container.ID,
+		replacement.Status.ContainerStatus.ContainerID,
+	)
 
-	terminal.QueueUpdateDraw(func() { dashboard.ActOnSwarmTask(originalWorkerTask, 'm', func() {}) })
+	terminal.QueueUpdateDraw(
+		func() { dashboard.ActOnSwarmTask(originalWorkerTask, 'm', func() {}) },
+	)
 	require.Eventually(t, func() bool {
 		return dashboardPageName(terminal, pages) == "error_modal"
 	}, 6*time.Second, 40*time.Millisecond, "a stale task must not open the replacement's stats")
@@ -158,7 +190,8 @@ func TestSwarmTaskContainerActionsIntegration(t *testing.T) {
 	sendTaskKey(terminal, tcell.KeyEscape, 0)
 	require.Eventually(t, func() bool {
 		visible := renderedScreen(terminal, screen)
-		return strings.Contains(visible, "Swarm Services") && !strings.Contains(visible, "Tasks: "+name)
+		return strings.Contains(visible, "Swarm Services") &&
+			!strings.Contains(visible, "Tasks: "+name)
 	}, 6*time.Second, 40*time.Millisecond)
 	sendTaskKey(terminal, tcell.KeyRune, 'q')
 	select {
@@ -171,7 +204,7 @@ func TestSwarmTaskContainerActionsIntegration(t *testing.T) {
 
 func newTaskTestEngine(t *testing.T, host string) *client.Client {
 	t.Helper()
-	engine, err := client.NewClientWithOpts(client.WithHost(host), client.WithAPIVersionNegotiation())
+	engine, err := client.New(client.WithHost(host))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = engine.Close() })
 	return engine
@@ -183,15 +216,17 @@ func waitForRunningTask(
 	t.Helper()
 	var running swarm.Task
 	require.Eventually(t, func() bool {
-		tasks, err := manager.TaskList(ctx, swarm.TaskListOptions{
-			Filters: filters.NewArgs(filters.Arg("service", serviceID), filters.Arg("node", nodeID)),
+		tasks, err := manager.TaskList(ctx, client.TaskListOptions{
+			Filters: client.Filters{}.Add("service", serviceID).Add("node", nodeID),
 		})
 		if err != nil {
 			return false
 		}
-		for _, task := range tasks {
-			if task.ID != previousID && task.DesiredState == swarm.TaskStateRunning && task.Status.State == swarm.TaskStateRunning {
-				if status := task.Status.ContainerStatus; status != nil && status.ContainerID != "" {
+		for _, task := range tasks.Items {
+			if task.ID != previousID && task.DesiredState == swarm.TaskStateRunning &&
+				task.Status.State == swarm.TaskStateRunning {
+				if status := task.Status.ContainerStatus; status != nil &&
+					status.ContainerID != "" {
 					running = task
 					return true
 				}
@@ -203,7 +238,11 @@ func waitForRunningTask(
 }
 
 func verifyTaskExec(
-	t *testing.T, terminal *tview.Application, pages *tview.Pages, screen tcell.SimulationScreen, hostname string,
+	t *testing.T,
+	terminal *tview.Application,
+	pages *tview.Pages,
+	screen tcell.SimulationScreen,
+	hostname string,
 ) {
 	t.Helper()
 	sendTaskKey(terminal, tcell.KeyRune, 'e')
@@ -223,7 +262,12 @@ func verifyTaskExec(
 	sendTaskKey(terminal, tcell.KeyEnter, 0)
 }
 
-func verifyWorkerTaskAttach(t *testing.T, parent context.Context, services *core.ServiceFactory, task dockertypes.SwarmTask) {
+func verifyWorkerTaskAttach(
+	t *testing.T,
+	parent context.Context,
+	services *core.ServiceFactory,
+	task dockertypes.SwarmTask,
+) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
 	defer cancel()
