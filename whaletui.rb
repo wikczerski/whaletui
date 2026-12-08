@@ -5,46 +5,40 @@
 class Whaletui < Formula
   desc "Docker CLI Dashboard"
   homepage "https://github.com/wikczerski/whaletui"
-  version "0.6.1"
+  version "0.7.0"
 
   on_macos do
-    on_intel do
-      url "https://github.com/wikczerski/whaletui/releases/download/v0.6.1/whaletui_v0.6.1_Darwin_x86_64.tar.gz"
-      sha256 "98c6a73923f32a1e57bc90f6dc463d0f3561c7b2f58118010f014f10078825d4"
+    if Hardware::CPU.intel?
+      url "https://github.com/wikczerski/whaletui/releases/download/v0.7.0/whaletui_v0.7.0_Darwin_x86_64.tar.gz"
+      sha256 "0363bee4bcb8030dffcb5e633de374d74dd760f7e1d749c5b844b220070126cf"
 
-      def install
+      define_method(:install) do
         bin.install "whaletui" => "whaletui"
       end
     end
-    on_arm do
-      url "https://github.com/wikczerski/whaletui/releases/download/v0.6.1/whaletui_v0.6.1_Darwin_arm64.tar.gz"
-      sha256 "28b8d026c1312c3b441ebd50ed39038998ad73b685ee95cfef0dfcdef4fbe139"
+    if Hardware::CPU.arm?
+      url "https://github.com/wikczerski/whaletui/releases/download/v0.7.0/whaletui_v0.7.0_Darwin_arm64.tar.gz"
+      sha256 "75f2a0ad4ee14c61dcde16ffd3a0a8b011696ccef0aa55c826ca557d3b3956ce"
 
-      def install
+      define_method(:install) do
         bin.install "whaletui" => "whaletui"
       end
     end
   end
 
   on_linux do
-    on_intel do
-      if Hardware::CPU.is_64_bit?
-        url "https://github.com/wikczerski/whaletui/releases/download/v0.6.1/whaletui_v0.6.1_Linux_x86_64.tar.gz"
-        sha256 "0f6720ac037aec5c596bcb6ccb98a7874bfc09e00ceb92ef9844138b1972a36d"
-
-        def install
-          bin.install "whaletui" => "whaletui"
-        end
+    if Hardware::CPU.intel? && Hardware::CPU.is_64_bit?
+      url "https://github.com/wikczerski/whaletui/releases/download/v0.7.0/whaletui_v0.7.0_Linux_x86_64.tar.gz"
+      sha256 "0903238c4bdde8b2f55e73897a05d4810d8e4a6b43da5b466180b3b59706ec28"
+      define_method(:install) do
+        bin.install "whaletui" => "whaletui"
       end
     end
-    on_arm do
-      if Hardware::CPU.is_64_bit?
-        url "https://github.com/wikczerski/whaletui/releases/download/v0.6.1/whaletui_v0.6.1_Linux_arm64.tar.gz"
-        sha256 "c06cf6d85eb252691ad56a633985bf5662e49d9a8290533267b71859524483a7"
-
-        def install
-          bin.install "whaletui" => "whaletui"
-        end
+    if Hardware::CPU.arm? && Hardware::CPU.is_64_bit?
+      url "https://github.com/wikczerski/whaletui/releases/download/v0.7.0/whaletui_v0.7.0_Linux_arm64.tar.gz"
+      sha256 "9d986d887fe9c18fbd5c761098a9b84c9b251f463ef6d2f0561818efd6303e70"
+      define_method(:install) do
+        bin.install "whaletui" => "whaletui"
       end
     end
   end
