@@ -1,3 +1,5 @@
+version: 2
+
 # Goreleaser configuration for whaletui
 # Automatically handles versioning, building, and releasing
 
@@ -46,7 +48,7 @@ builds:
     binary: whaletui
 
 archives:
-  - format: tar.gz
+  - formats: [tar.gz]
     name_template: >-
       {{ .ProjectName }}_v{{ .Version }}_
       {{- title .Os }}_
@@ -55,7 +57,7 @@ archives:
       {{- else }}{{ .Arch }}{{ end }}
     format_overrides:
       - goos: windows
-        format: zip
+        formats: [zip]
     files:
       - README*
       - LICENSE*
@@ -67,7 +69,7 @@ nfpms:
   - maintainer: "whaletui <22891046+wikczerski@users.noreply.github.com>"
     description: "whaletui - Docker Container Management Tool"
     homepage: "https://github.com/wikczerski/whaletui"
-    license: "MIT"
+    license: "AGPL-3.0"
     formats:
       - deb
       - rpm
@@ -82,7 +84,7 @@ checksum:
   name_template: 'checksums.txt'
 
 snapshot:
-  name_template: "{{ .Version }}-snapshot"
+  version_template: "{{ .Version }}-snapshot"
 
 changelog:
   sort: asc
