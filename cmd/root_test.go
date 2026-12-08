@@ -56,7 +56,10 @@ func TestApplyFlagOverrides(t *testing.T) {
 	assert.Equal(t, "DEBUG", cfg.LogLevel)
 	assert.Equal(t, "dark", cfg.Theme)
 
-	assert.NoError(t, cmd.ParseFlags([]string{"--refresh", "5", "--log-level", "INFO", "--theme", "default"}))
+	assert.NoError(
+		t,
+		cmd.ParseFlags([]string{"--refresh", "5", "--log-level", "INFO", "--theme", "default"}),
+	)
 	applyFlagOverrides(cmd, cfg)
 	assert.Equal(t, 5, cfg.RefreshInterval)
 	assert.Equal(t, "INFO", cfg.LogLevel)
@@ -160,7 +163,11 @@ func TestConfigureRemoteConnection(t *testing.T) {
 		port                   int
 	}{
 		{name: "direct TCP", host: "tcp://localhost:2375", want: "tcp://localhost:2375"},
-		{name: "SSH socket", host: "ssh://dev@example.com/run/user/1000/docker.sock", want: "ssh://dev@example.com/run/user/1000/docker.sock"},
+		{
+			name: "SSH socket",
+			host: "ssh://dev@example.com/run/user/1000/docker.sock",
+			want: "ssh://dev@example.com/run/user/1000/docker.sock",
+		},
 		{name: "SSH port", host: "example.com", user: "dev", port: 2222, want: "ssh://dev@example.com:2222"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -50,7 +50,11 @@ type BaseView[T any] struct {
 }
 
 // NewBaseView creates a new base view with common functionality
-func NewBaseView[T any](ui interfaces.SharedUIInterface, viewName string, headers []string) *BaseView[T] {
+func NewBaseView[T any](
+	ui interfaces.SharedUIInterface,
+	viewName string,
+	headers []string,
+) *BaseView[T] {
 	view := builders.NewViewBuilder().CreateView()
 	table := builders.NewTableBuilder().CreateTable()
 	builders.NewTableBuilder().SetupHeaders(table, headers)

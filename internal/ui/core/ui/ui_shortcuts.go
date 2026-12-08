@@ -17,25 +17,12 @@ func (ui *UI) handleResourceShortcut(key rune) bool {
 	if view == nil {
 		return false
 	}
-	var kind string
-	switch view.Name {
-	case constants.ViewContainers:
-		kind = "container"
-	case constants.ViewImages:
-		kind = "image"
-	case constants.ViewNetworks:
-		kind = "network"
-	case constants.ViewVolumes:
-		kind = "volume"
-	default:
+	kind := resourceKind(view.Name)
+	if kind == "" || key == 'n' && kind == "image" {
 		return false
 	}
-	table, ok := ui.currentTable().(interface {
-		sortableTable
-		historyTable
-		GetTable() *tview.Table
-	})
-	if !ok || ui.app.GetFocus() != table.GetTable() {
+	table := ui.focusedResourceTable()
+	if table == nil {
 		return false
 	}
 
@@ -43,9 +30,6 @@ func (ui *UI) handleResourceShortcut(key rune) bool {
 	case 'f':
 		ui.searchHandler.Enter()
 	case 'n':
-		if kind == "image" {
-			return false
-		}
 		ui.commandHandler.EnterWithText("create " + kind + " ")
 	case 't':
 		ui.showSortOptions(table)
@@ -60,6 +44,35 @@ func (ui *UI) handleResourceShortcut(key rune) bool {
 	return true
 }
 
+type resourceTable interface {
+	sortableTable
+	historyTable
+	GetTable() *tview.Table
+}
+
+func (ui *UI) focusedResourceTable() resourceTable {
+	table, ok := ui.currentTable().(resourceTable)
+	if !ok || ui.app.GetFocus() != table.GetTable() {
+		return nil
+	}
+	return table
+}
+
+func resourceKind(view string) string {
+	switch view {
+	case constants.ViewContainers:
+		return "container"
+	case constants.ViewImages:
+		return "image"
+	case constants.ViewNetworks:
+		return "network"
+	case constants.ViewVolumes:
+		return "volume"
+	default:
+		return ""
+	}
+}
+
 type sortableTable interface {
 	SortColumns() []shared.SortColumn
 	SortOrder() (int, bool)
@@ -69,7 +82,8 @@ type sortableTable interface {
 func (ui *UI) showSortOptions(table sortableTable) {
 	columns := table.SortColumns()
 	column, descending := table.SortOrder()
-	options := []string{"Default order"}
+	options := make([]string, 1, len(columns)+1)
+	options[0] = "Default order"
 	selected := 0
 	for index, option := range columns {
 		options = append(options, option.Label)

@@ -39,8 +39,13 @@ func formatImageLayers(layers []image.HistoryResponseItem) string {
 	}
 	var output strings.Builder
 	for _, layer := range layers {
-		fmt.Fprintf(&output, "%s  %s  %s\n", time.Unix(layer.Created, 0).Local().Format(time.DateTime),
-			utils.FormatSize(layer.Size), layer.ID)
+		fmt.Fprintf(
+			&output,
+			"%s  %s  %s\n",
+			time.Unix(layer.Created, 0).Local().Format(time.DateTime),
+			utils.FormatSize(layer.Size),
+			layer.ID,
+		)
 		if layer.CreatedBy != "" {
 			fmt.Fprintln(&output, layer.CreatedBy)
 		}

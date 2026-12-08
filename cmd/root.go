@@ -76,7 +76,7 @@ func Execute() {
 	err := rootCmd.Execute()
 	if err != nil {
 		logger.Error("Command execution failed", "error", err)
-		fmt.Fprintln(rootCmd.ErrOrStderr(), err)
+		_, _ = fmt.Fprintln(rootCmd.ErrOrStderr(), err)
 		logger.CloseLogFile()
 		os.Exit(1)
 	}

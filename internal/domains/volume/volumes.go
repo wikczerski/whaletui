@@ -96,9 +96,15 @@ func (vv *VolumesView) handleAction(key rune, item *shared.Volume) {
 	}
 	switch key {
 	case 'd', 'r':
-		vv.handlers.HandleDeleteAction("volume", item.Name, item.Name, func(ctx context.Context, id string, _ bool) error {
-			return service.RemoveVolume(ctx, id, false)
-		}, vv.Refresh)
+		vv.handlers.HandleDeleteAction(
+			"volume",
+			item.Name,
+			item.Name,
+			func(ctx context.Context, id string, _ bool) error {
+				return service.RemoveVolume(ctx, id, false)
+			},
+			vv.Refresh,
+		)
 	case 'i':
 		vv.handlers.HandleInspectAction("volume", item.Name, service.InspectVolume)
 	}

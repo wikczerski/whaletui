@@ -127,7 +127,7 @@ func TestDockerIntegration(t *testing.T) {
 
 	t.Run("dashboard rendering and shutdown", func(t *testing.T) {
 		dashboard := application.GetUI()
-		terminal := dashboard.GetApp().(*tview.Application)
+		terminal := requireComponent[*tview.Application](t, dashboard.GetApp())
 		screen := tcell.NewSimulationScreen("")
 		terminal.SetScreen(screen)
 		screen.SetSize(160, 42)
@@ -160,7 +160,7 @@ func TestDockerIntegration(t *testing.T) {
 				!strings.Contains(output, "hidden-marker")
 		}, 3*time.Second, 25*time.Millisecond)
 		terminal.QueueEvent(tcell.NewEventKey(tcell.KeyEscape, 0, tcell.ModNone))
-		pages := dashboard.GetPages().(*tview.Pages)
+		pages := requireComponent[*tview.Pages](t, dashboard.GetPages())
 		verifyDashboardShortcuts(t, dashboard.GetCurrentView, terminal, screen, pages, name)
 		verifyDashboardCreation(t, ctx, engine, terminal, pages, name+"-created")
 		if reference := os.Getenv("WHALETUI_TEST_REGISTRY_REF"); reference != "" {
@@ -347,4 +347,11 @@ func TestRemoteDockerSSHIntegration(t *testing.T) {
 	require.NoError(t, err)
 	_, err = dockerClient.ListImages(ctx)
 	require.NoError(t, err)
+}
+
+func requireComponent[T any](t *testing.T, value any) T {
+	t.Helper()
+	component, ok := value.(T)
+	require.True(t, ok, "unexpected dashboard component type %T", value)
+	return component
 }

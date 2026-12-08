@@ -80,11 +80,11 @@ type dashboardWorkflowRunner func(t *testing.T, command string, confirm bool) st
 
 func startWorkflowTestDashboard(t *testing.T, application *App) dashboardWorkflowRunner {
 	t.Helper()
-	terminal := application.ui.GetApp().(*tview.Application)
+	terminal := requireComponent[*tview.Application](t, application.ui.GetApp())
 	screen := tcell.NewSimulationScreen("")
 	terminal.SetScreen(screen)
 	screen.SetSize(180, 45)
-	pages := application.ui.GetPages().(*tview.Pages)
+	pages := requireComponent[*tview.Pages](t, application.ui.GetPages())
 	done := make(chan error, 1)
 	go func() { done <- application.Run() }()
 	t.Cleanup(func() {
@@ -137,7 +137,8 @@ func verifySwarmWorkflows(
 	require.Contains(t, run(t, ":swarm secret ls", false), secretName)
 	require.Contains(t, run(t, ":swarm config ls", false), configName)
 
-	serviceCommand := "sh -c 'test -s /run/secrets/fixture && test -s /fixture.conf && echo files-mounted && exec sleep 120'"
+	serviceCommand := "sh -c 'test -s /run/secrets/fixture && test -s /fixture.conf " +
+		"&& echo files-mounted && exec sleep 120'"
 	run(t, ":swarm service create --detach --name "+name+
 		" --label release=initial --secret source="+secretName+",target=fixture"+
 		" --config source="+configName+",target=/fixture.conf "+reference+" "+serviceCommand, false)

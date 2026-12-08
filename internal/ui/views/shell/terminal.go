@@ -46,22 +46,36 @@ func RunAttachedTerminal(ctx context.Context, session Terminal) (result error) {
 		result = errors.Join(result, term.Restore(int(stdin.Fd()), state))
 	}()
 
-	if session.AcceptsInput() {
-		_, _ = fmt.Fprint(stdout, "Attached. Ctrl+] returns to WhaleTUI.\r\n")
-	} else {
-		_, _ = fmt.Fprint(stdout, "Attached for output only. Ctrl+] returns to WhaleTUI.\r\n")
-	}
+	showAttachInstructions(stdout, session.AcceptsInput())
 
 	// Reset modes a full-screen application may leave enabled after detaching.
 	defer func() {
-		_, _ = io.WriteString(stdout, "\x1b[?1049l\x1b[?2004l\x1b[?1000;1002;1003;1006l\x1b[?25h\x1b[0m\r\n")
+		_, _ = io.WriteString(
+			stdout,
+			"\x1b[?1049l\x1b[?2004l\x1b[?1000;1002;1003;1006l\x1b[?25h\x1b[0m\r\n",
+		)
 	}()
 
-	return relayTerminal(ctx, session, stdout, os.Stderr, func(ctx context.Context, writer io.Writer) error {
-		return copyTerminalInput(ctx, stdin, writer)
-	}, func() (int, int, error) {
-		return term.GetSize(int(stdout.Fd()))
-	})
+	return relayTerminal(
+		ctx,
+		session,
+		stdout,
+		os.Stderr,
+		func(ctx context.Context, writer io.Writer) error {
+			return copyTerminalInput(ctx, stdin, writer)
+		},
+		func() (int, int, error) {
+			return term.GetSize(int(stdout.Fd()))
+		},
+	)
+}
+
+func showAttachInstructions(stdout io.Writer, acceptsInput bool) {
+	message := "Attached for output only. Ctrl+] returns to WhaleTUI.\r\n"
+	if acceptsInput {
+		message = "Attached. Ctrl+] returns to WhaleTUI.\r\n"
+	}
+	_, _ = io.WriteString(stdout, message)
 }
 
 func relayTerminal(
@@ -73,33 +87,43 @@ func relayTerminal(
 ) error {
 	streamCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	fromContainer := make(chan error, 1)
-	toContainer := make(chan error, 1)
-	resizeDone := make(chan struct{})
-	go func() { fromContainer <- session.CopyOutput(stdout, stderr) }()
-	go func() { toContainer <- readInput(streamCtx, detachWriter{session}) }()
-	go func() {
-		defer close(resizeDone)
-		watchTerminalSize(streamCtx, session, size)
-	}()
+	type copyResult struct{ err error }
+	results := make(chan copyResult, 2)
+	resizeDone := startTerminalResize(streamCtx, session, size)
+	go func() { results <- copyResult{session.CopyOutput(stdout, stderr)} }()
+	go func() { results <- copyResult{readInput(streamCtx, detachWriter{session})} }()
 
+	pending := 2
 	var result error
 	select {
-	case result = <-fromContainer:
-		cancel()
-		_ = session.Close()
-		<-toContainer
-	case result = <-toContainer:
-		cancel()
-		_ = session.Close()
-		<-fromContainer
+	case copyResult := <-results:
+		result = copyResult.err
+		pending--
 	case <-ctx.Done():
-		cancel()
-		_ = session.Close()
-		<-toContainer
-		<-fromContainer
+	}
+	cancel()
+	_ = session.Close()
+	for range pending {
+		<-results
 	}
 	<-resizeDone
+	return terminalRelayError(ctx, result)
+}
+
+func startTerminalResize(
+	ctx context.Context,
+	session Terminal,
+	size func() (int, int, error),
+) <-chan struct{} {
+	resizeDone := make(chan struct{})
+	go func() {
+		defer close(resizeDone)
+		watchTerminalSize(ctx, session, size)
+	}()
+	return resizeDone
+}
+
+func terminalRelayError(ctx context.Context, result error) error {
 	if errors.Is(result, errDetached) || errors.Is(result, io.EOF) ||
 		errors.Is(result, net.ErrClosed) || ctx.Err() != nil {
 		return nil

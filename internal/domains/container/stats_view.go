@@ -3,6 +3,7 @@ package container
 import (
 	"context"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -83,15 +84,6 @@ func formatStats(stats dockertypes.StatsResponse) string {
 	if stats.Read.IsZero() {
 		return "No stats available. Start the container to see resource usage."
 	}
-	mem := stats.MemoryStats.Usage
-	if cache, ok := stats.MemoryStats.Stats["total_inactive_file"]; ok && cache < mem {
-		mem -= cache
-	} else if cache := stats.MemoryStats.Stats["inactive_file"]; cache < mem {
-		mem -= cache
-	}
-	if stats.MemoryStats.PrivateWorkingSet > 0 {
-		mem = stats.MemoryStats.PrivateWorkingSet
-	}
 	var received, transmitted uint64
 	for _, iface := range stats.Networks {
 		received += iface.RxBytes
@@ -107,16 +99,38 @@ func formatStats(stats dockertypes.StatsResponse) string {
 			written += io.Value
 		}
 	}
-	size := func(bytes uint64) string { return dockerutils.FormatSize(int64(bytes)) }
-	memory := size(mem)
+	memory := sizeForStats(memoryUsage(stats))
 	if stats.MemoryStats.Limit > 0 {
-		memory += " / " + size(stats.MemoryStats.Limit)
+		memory += " / " + sizeForStats(stats.MemoryStats.Limit)
 	}
 	return fmt.Sprintf(
-		"CPU          %s\nMemory       %s\nNetwork I/O  %s received / %s sent\nDisk I/O     %s read / %s written\n\nUpdated %s",
-		formatCPU(stats), memory, size(received), size(transmitted),
-		size(read), size(written), stats.Read.Local().Format("15:04:05"),
+		"CPU          %s\nMemory       %s\nNetwork I/O  %s received / %s sent"+
+			"\nDisk I/O     %s read / %s written\n\nUpdated %s",
+		formatCPU(stats),
+		memory,
+		sizeForStats(received),
+		sizeForStats(transmitted),
+		sizeForStats(read),
+		sizeForStats(written),
+		stats.Read.Local().Format("15:04:05"),
 	)
+}
+
+func memoryUsage(stats dockertypes.StatsResponse) uint64 {
+	mem := stats.MemoryStats.Usage
+	if cache, ok := stats.MemoryStats.Stats["total_inactive_file"]; ok && cache < mem {
+		mem -= cache
+	} else if cache := stats.MemoryStats.Stats["inactive_file"]; cache < mem {
+		mem -= cache
+	}
+	if stats.MemoryStats.PrivateWorkingSet > 0 {
+		mem = stats.MemoryStats.PrivateWorkingSet
+	}
+	return mem
+}
+
+func sizeForStats(bytes uint64) string {
+	return dockerutils.FormatSize(int64(min(bytes, math.MaxInt64)))
 }
 
 func formatCPU(stats dockertypes.StatsResponse) string {
@@ -130,10 +144,19 @@ func formatCPU(stats dockertypes.StatsResponse) string {
 		if cpus == 0 {
 			cpus = float64(len(current.CPUUsage.PercpuUsage))
 		}
-		return fmt.Sprintf("%.2f%%", 100*usage*cpus/float64(current.SystemUsage-previous.SystemUsage))
+		return fmt.Sprintf(
+			"%.2f%%",
+			100*usage*cpus/float64(current.SystemUsage-previous.SystemUsage),
+		)
 	}
-	if elapsed := stats.Read.Sub(stats.PreRead); !stats.PreRead.IsZero() && elapsed > 0 && stats.NumProcs > 0 {
-		return fmt.Sprintf("%.2f%%", 100*usage/(float64(elapsed.Nanoseconds())/100*float64(stats.NumProcs)))
+	if elapsed := stats.Read.Sub(
+		stats.PreRead,
+	); !stats.PreRead.IsZero() && elapsed > 0 &&
+		stats.NumProcs > 0 {
+		return fmt.Sprintf(
+			"%.2f%%",
+			100*usage/(float64(elapsed.Nanoseconds())/100*float64(stats.NumProcs)),
+		)
 	}
 	return "—"
 }

@@ -38,12 +38,14 @@ func imageRegistryCredentials(ctx context.Context, image string) (registry.AuthC
 	if dir == "" {
 		home, err := os.UserHomeDir()
 		if err != nil {
-			return registry.AuthConfig{}, errors.New("cannot locate the Docker configuration directory")
+			return registry.AuthConfig{}, errors.New(
+				"cannot locate the Docker configuration directory",
+			)
 		}
 		dir = filepath.Join(home, ".docker")
 	}
 	// Use the same user-specified configuration directory as Docker's CLI.
-	contents, err := os.ReadFile(filepath.Join(dir, "config.json")) //nolint:gosec // Docker config directory.
+	contents, err := readDockerCredentialConfig(dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return registry.AuthConfig{}, nil
 	}
@@ -57,7 +59,19 @@ func imageRegistryCredentials(ctx context.Context, image string) (registry.AuthC
 	return config.authForRegistry(ctx, reference.Domain(named))
 }
 
-func (config dockerCredentials) authForRegistry(ctx context.Context, domain string) (registry.AuthConfig, error) {
+func readDockerCredentialConfig(dir string) ([]byte, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+	return root.ReadFile("config.json")
+}
+
+func (config dockerCredentials) authForRegistry(
+	ctx context.Context,
+	domain string,
+) (registry.AuthConfig, error) {
 	server := domain
 	keys := []string{domain, "https://" + domain, "http://" + domain, "https://" + domain + "/v1/"}
 	if domain == "docker.io" {
@@ -93,7 +107,8 @@ func decodeStoredAuth(auth registry.AuthConfig, server string) (registry.AuthCon
 		}
 		auth.Username, auth.Password, auth.Auth = username, password, ""
 	}
-	if auth.Username == "" && auth.Password == "" && auth.IdentityToken == "" && auth.RegistryToken == "" {
+	if auth.Username == "" && auth.Password == "" && auth.IdentityToken == "" &&
+		auth.RegistryToken == "" {
 		return registry.AuthConfig{}, nil
 	}
 	auth.ServerAddress = server
@@ -107,24 +122,35 @@ func readCredentialHelper(ctx context.Context, helper, server string) (registry.
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	// The suffix is validated above. Use Docker's get protocol without a shell.
-	command := exec.CommandContext(ctx, "docker-credential-"+helper, "get") //nolint:gosec // Docker helper on PATH.
+	// #nosec G204 -- The helper suffix is validated and Docker invokes it directly on PATH.
+	command := exec.CommandContext(ctx, "docker-credential-"+helper, "get")
 	command.Stdin = strings.NewReader(server + "\n")
 	var stderr strings.Builder
 	command.Stderr = &stderr
 	output, err := command.Output()
 	if err != nil {
 		const notFound = "credentials not found in native keychain"
-		if strings.TrimSpace(string(output)) == notFound || strings.TrimSpace(stderr.String()) == notFound {
+		if strings.TrimSpace(string(output)) == notFound ||
+			strings.TrimSpace(stderr.String()) == notFound {
 			return registry.AuthConfig{}, nil
 		}
-		return registry.AuthConfig{}, fmt.Errorf("Docker credential helper %s could not read registry credentials", helper)
+		return registry.AuthConfig{}, fmt.Errorf(
+			"the Docker credential helper %s could not read registry credentials",
+			helper,
+		)
 	}
 	var result struct{ Username, Secret string }
 	if err := json.Unmarshal(output, &result); err != nil || result.Username == "" {
-		return registry.AuthConfig{}, errors.New("Docker credential helper returned invalid credentials")
+		return registry.AuthConfig{}, errors.New(
+			"the Docker credential helper returned invalid credentials",
+		)
 	}
 	if result.Username == "<token>" {
 		return registry.AuthConfig{ServerAddress: server, IdentityToken: result.Secret}, nil
 	}
-	return registry.AuthConfig{ServerAddress: server, Username: result.Username, Password: result.Secret}, nil
+	return registry.AuthConfig{
+		ServerAddress: server,
+		Username:      result.Username,
+		Password:      result.Secret,
+	}, nil
 }

@@ -143,7 +143,7 @@ func (s *ServiceService) GetServiceLogs(ctx context.Context, id string) (string,
 // GetTaskLogs reads an individual task's logs through the Swarm manager.
 func (s *ServiceService) GetTaskLogs(ctx context.Context, id string) (string, error) {
 	if s.client == nil || s.client.Swarm == nil {
-		return "", errors.New("Swarm task logs service not available")
+		return "", errors.New("the Swarm task logs service not available")
 	}
 	return s.client.Swarm.GetSwarmTaskLogs(ctx, id)
 }

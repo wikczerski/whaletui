@@ -15,8 +15,10 @@ import (
 	"github.com/wikczerski/whaletui/internal/ui/handlers"
 )
 
-const workflowPageName = "docker-workflow"
-const workflowOutputLimit = 256 << 10
+const (
+	workflowPageName    = "docker-workflow"
+	workflowOutputLimit = 256 << 10
+)
 
 type dashboardWorkflowService interface {
 	RunWorkflow(context.Context, []string, io.Reader, io.Writer, io.Writer) error
@@ -39,7 +41,11 @@ func (ui *UI) OpenWorkflow(workflow handlers.Workflow) {
 	if workflow.Confirm {
 		message := "Run " + workflow.Title + " on the connected Docker engine?"
 		if workflow.VolumeAction == "restore" {
-			message = fmt.Sprintf("Restore %q into %q? Matching files may be overwritten.", workflow.File, workflow.Volume)
+			message = fmt.Sprintf(
+				"Restore %q into %q? Matching files may be overwritten.",
+				workflow.File,
+				workflow.Volume,
+			)
 		}
 		ui.ShowConfirm(message, func(yes bool) {
 			if yes {
@@ -93,7 +99,15 @@ func (ui *UI) newWorkflowPage(title string) *workflowPage {
 	body := tview.NewFlex().SetDirection(tview.FlexRow)
 	body.SetBorder(true).SetTitle(" " + title + " ")
 	body.AddItem(output, 0, 1, true).AddItem(footer, 1, 0, false)
-	page := &workflowPage{ui: ui, ctx: ctx, cancel: cancel, body: body, output: output, footer: footer, follow: true}
+	page := &workflowPage{
+		ui:     ui,
+		ctx:    ctx,
+		cancel: cancel,
+		body:   body,
+		output: output,
+		footer: footer,
+		follow: true,
+	}
 	body.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
 		switch event.Key() {
 		case tcell.KeyEscape, tcell.KeyCtrlC:
@@ -129,29 +143,7 @@ func (page *workflowPage) finish(message string) {
 func (page *workflowPage) run(workflow handlers.Workflow, service dashboardWorkflowService) {
 	var output, diagnostics, declaredServices workflowOutput
 	done := make(chan error, 1)
-	go func() {
-		switch {
-		case workflow.View == "contexts":
-			done <- service.ListContexts(page.ctx, &output)
-		case workflow.VolumeAction != "":
-			done <- service.RunVolumeWorkflow(page.ctx, workflow.VolumeAction, workflow.Volume, workflow.File, &output)
-		case workflow.View == "compose-services":
-			err := service.RunWorkflow(page.ctx, workflow.Args, nil, &output, &diagnostics)
-			if err == nil {
-				command := append([]string{"compose"}, workflow.Compose...)
-				command = append(command, "config", "--services")
-				// Listing existing containers still works when the Compose file is unavailable.
-				if err := service.RunWorkflow(page.ctx, command, nil, &declaredServices, io.Discard); err != nil {
-					declaredServices = workflowOutput{}
-				}
-			}
-			done <- err
-		case workflow.View != "":
-			done <- service.RunWorkflow(page.ctx, workflow.Args, nil, &output, &diagnostics)
-		default:
-			done <- service.RunWorkflow(page.ctx, workflow.Args, nil, &output, &output)
-		}
-	}()
+	go func() { done <- page.runWorkflowCommand(workflow, service, &output, &diagnostics, &declaredServices) }()
 	ticker := time.NewTicker(150 * time.Millisecond)
 	defer ticker.Stop()
 	var displayed uint64
@@ -169,34 +161,88 @@ func (page *workflowPage) run(workflow handlers.Workflow, service dashboardWorkf
 				page.updateOutput(value, truncated, false)
 			}
 		case err := <-done:
-			value, _, truncated := output.snapshot()
-			if workflow.View == "" {
-				if err != nil {
-					value += "\n" + err.Error()
-				} else if value == "" {
-					value = "Completed."
-				}
-				page.updateOutput(value, truncated, true)
-				return
-			}
-			if err == nil && truncated {
-				err = errors.New("Docker returned more rows than can be displayed")
-			}
-			detail, _, _ := diagnostics.snapshot()
-			declared, _, _ := declaredServices.snapshot()
-			page.ui.QueueReadResult(func() {
-				if page.ctx.Err() != nil {
-					return
-				}
-				if err != nil {
-					page.finish(strings.TrimSpace(value + "\n" + detail + "\n" + err.Error()))
-					return
-				}
-				page.showWorkflowTable(workflow, value, declared)
-			})
+			page.finishWorkflow(workflow, &output, &diagnostics, &declaredServices, err)
 			return
 		}
 	}
+}
+
+func (page *workflowPage) runWorkflowCommand(
+	workflow handlers.Workflow,
+	service dashboardWorkflowService,
+	output, diagnostics, declaredServices *workflowOutput,
+) error {
+	switch {
+	case workflow.View == "contexts":
+		return service.ListContexts(page.ctx, output)
+	case workflow.VolumeAction != "":
+		return service.RunVolumeWorkflow(
+			page.ctx,
+			workflow.VolumeAction,
+			workflow.Volume,
+			workflow.File,
+			output,
+		)
+	case workflow.View == "compose-services":
+		if err := service.RunWorkflow(
+			page.ctx,
+			workflow.Args,
+			nil,
+			output,
+			diagnostics,
+		); err != nil {
+			return err
+		}
+		command := append([]string{"compose"}, workflow.Compose...)
+		command = append(command, "config", "--services")
+		// Containers can still be listed without the Compose file.
+		if err := service.RunWorkflow(
+			page.ctx,
+			command,
+			nil,
+			declaredServices,
+			io.Discard,
+		); err != nil {
+			*declaredServices = workflowOutput{}
+		}
+		return nil
+	case workflow.View != "":
+		return service.RunWorkflow(page.ctx, workflow.Args, nil, output, diagnostics)
+	default:
+		return service.RunWorkflow(page.ctx, workflow.Args, nil, output, output)
+	}
+}
+
+func (page *workflowPage) finishWorkflow(
+	workflow handlers.Workflow,
+	output, diagnostics, declaredServices *workflowOutput,
+	err error,
+) {
+	value, _, truncated := output.snapshot()
+	if workflow.View == "" {
+		if err != nil {
+			value += "\n" + err.Error()
+		} else if value == "" {
+			value = "Completed."
+		}
+		page.updateOutput(value, truncated, true)
+		return
+	}
+	if err == nil && truncated {
+		err = errors.New("too many rows returned by Docker")
+	}
+	detail, _, _ := diagnostics.snapshot()
+	declared, _, _ := declaredServices.snapshot()
+	page.ui.QueueReadResult(func() {
+		if page.ctx.Err() != nil {
+			return
+		}
+		if err != nil {
+			page.finish(strings.TrimSpace(value + "\n" + detail + "\n" + err.Error()))
+			return
+		}
+		page.showWorkflowTable(workflow, value, declared)
+	})
 }
 
 func (page *workflowPage) updateOutput(value string, truncated, finished bool) {

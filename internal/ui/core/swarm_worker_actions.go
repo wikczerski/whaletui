@@ -15,11 +15,15 @@ func (sf *ServiceFactory) SwarmContainerEndpointConfigured(nodeID string) bool {
 }
 
 // ResolveSwarmTaskContainer validates the selected task before connecting to its engine.
-func (sf *ServiceFactory) ResolveSwarmTaskContainer(ctx context.Context, selected dockertypes.SwarmTask) (*docker.Client, error) {
+func (sf *ServiceFactory) ResolveSwarmTaskContainer(
+	ctx context.Context,
+	selected dockertypes.SwarmTask,
+) (*docker.Client, error) {
 	if sf == nil || sf.dockerClient == nil {
-		return nil, errors.New("Swarm connection is unavailable")
+		return nil, errors.New("the Swarm connection is unavailable")
 	}
-	if selected.ID == "" || selected.ServiceID == "" || selected.NodeID == "" || selected.ContainerID == "" {
+	if selected.ID == "" || selected.ServiceID == "" || selected.NodeID == "" ||
+		selected.ContainerID == "" {
 		return nil, docker.ErrStaleSwarmTask
 	}
 	current, err := sf.InspectSwarmTask(ctx, selected.ID)

@@ -39,10 +39,15 @@ func (ui *taskViewUI) GetCurrentView() any {
 func TestTasksViewSelectionAndActions(t *testing.T) {
 	ui := &taskViewUI{MockUIInterface: uimocks.NewMockUIInterface(t)}
 	ui.EXPECT().GetThemeManager().Return(config.NewThemeManager(""))
-	view := NewTasksView(ui, "svc", "web", func(_ context.Context, id string) ([]dockertypes.SwarmTask, error) {
-		require.Equal(t, "svc", id)
-		return nil, nil
-	})
+	view := NewTasksView(
+		ui,
+		"svc",
+		"web",
+		func(_ context.Context, id string) ([]dockertypes.SwarmTask, error) {
+			require.Equal(t, "svc", id)
+			return nil, nil
+		},
+	)
 	ui.currentView = view
 
 	worker := dockertypes.SwarmTask{
@@ -80,6 +85,9 @@ func TestTasksViewSelectionAndActions(t *testing.T) {
 
 	view.Search("absent")
 	require.Nil(t, view.GetSelectedItem())
-	status := view.GetView().(*tview.Flex).GetItem(1).(*tview.TextView)
+	flex, ok := view.GetView().(*tview.Flex)
+	require.True(t, ok)
+	status, ok := flex.GetItem(1).(*tview.TextView)
+	require.True(t, ok)
 	require.Equal(t, "No tasks match the filter", status.GetText(false))
 }

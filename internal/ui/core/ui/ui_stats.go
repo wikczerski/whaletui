@@ -24,7 +24,10 @@ func (ui *UI) ShowContainerStats(id, name string) {
 	})
 }
 
-func (ui *UI) showContainerStats(name string, fetch func(context.Context) (dockertypes.StatsResponse, error)) {
+func (ui *UI) showContainerStats(
+	name string,
+	fetch func(context.Context) (dockertypes.StatsResponse, error),
+) {
 	ui.clearSpecialModes()
 	ui.inDetailsMode = true
 	ui.statsView = container.NewStatsView(fetch, ui.ShowCurrentView)

@@ -226,7 +226,14 @@ func TestGetAutocomplete(t *testing.T) {
 
 	suggestions = handler.getAutocomplete("c")
 	assert.ElementsMatch(t, []string{
-		"containers", "create", "create container", "create volume", "create network", "container", "compose", "context",
+		"containers",
+		"create",
+		"create container",
+		"create volume",
+		"create network",
+		"container",
+		"compose",
+		"context",
 	}, suggestions)
 
 	assert.Equal(t, suggestions, handler.getAutocomplete("C"))

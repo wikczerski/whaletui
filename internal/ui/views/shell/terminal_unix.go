@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"math"
 	"os"
 
 	"golang.org/x/sys/unix"
@@ -16,7 +17,11 @@ func prepareTerminalOutput(_ *os.File) (func() error, error) {
 }
 
 func copyTerminalInput(ctx context.Context, input *os.File, writer io.Writer) error {
-	fds := []unix.PollFd{{Fd: int32(input.Fd()), Events: unix.POLLIN}}
+	fd := input.Fd()
+	if fd > math.MaxInt32 {
+		return unix.EBADF
+	}
+	fds := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}
 	var buffer [4096]byte
 	for ctx.Err() == nil {
 		ready, err := unix.Poll(fds, 100)

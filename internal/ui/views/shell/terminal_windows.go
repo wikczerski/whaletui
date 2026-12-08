@@ -19,7 +19,10 @@ func prepareTerminalOutput(output *os.File) (func() error, error) {
 	if err := windows.GetConsoleMode(handle, &mode); err != nil {
 		return nil, err
 	}
-	if err := windows.SetConsoleMode(handle, mode|windows.ENABLE_PROCESSED_OUTPUT|windows.ENABLE_VIRTUAL_TERMINAL_PROCESSING); err != nil {
+	if err := windows.SetConsoleMode(
+		handle,
+		mode|windows.ENABLE_PROCESSED_OUTPUT|windows.ENABLE_VIRTUAL_TERMINAL_PROCESSING,
+	); err != nil {
 		return nil, err
 	}
 	return func() error { return windows.SetConsoleMode(handle, mode) }, nil
@@ -51,7 +54,13 @@ func copyTerminalInput(ctx context.Context, input *os.File, writer io.Writer) er
 	var pending uint32
 	for ctx.Err() == nil {
 		var count uint32
-		if err := windows.ReadConsole(handle, &inputBuffer[pending], uint32(len(inputBuffer))-pending, &count, nil); err != nil {
+		if err := windows.ReadConsole(
+			handle,
+			&inputBuffer[pending],
+			uint32(len(inputBuffer))-pending,
+			&count,
+			nil,
+		); err != nil {
 			return err
 		}
 		end := pending + count
@@ -61,7 +70,10 @@ func copyTerminalInput(ctx context.Context, input *os.File, writer io.Writer) er
 			pending = 1
 		}
 		if end > 0 {
-			if _, err := io.WriteString(writer, string(utf16.Decode(inputBuffer[:end]))); err != nil {
+			if _, err := io.WriteString(
+				writer,
+				string(utf16.Decode(inputBuffer[:end])),
+			); err != nil {
 				return err
 			}
 		}
@@ -72,7 +84,12 @@ func copyTerminalInput(ctx context.Context, input *os.File, writer io.Writer) er
 	return ctx.Err()
 }
 
-func interruptConsoleRead(ctx context.Context, thread windows.Handle, readerDone <-chan struct{}, done chan<- struct{}) {
+func interruptConsoleRead(
+	ctx context.Context,
+	thread windows.Handle,
+	readerDone <-chan struct{},
+	done chan<- struct{},
+) {
 	defer close(done)
 	select {
 	case <-readerDone:

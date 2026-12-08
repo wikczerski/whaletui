@@ -15,7 +15,7 @@ import (
 // OpenContext opens and validates a named Docker context for a dashboard session.
 func OpenContext(ctx context.Context, cfg *config.Config, name string) (*Client, error) {
 	if name == "" {
-		return nil, errors.New("Docker context name is required")
+		return nil, errors.New("the Docker context name is required")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
@@ -38,11 +38,19 @@ func OpenContext(ctx context.Context, cfg *config.Config, name string) (*Client,
 	return result, nil
 }
 
-func openContextClient(ctx context.Context, cfg *config.Config, endpoint config.SwarmNodeEndpoint) (*Client, error) {
+func openContextClient(
+	ctx context.Context,
+	cfg *config.Config,
+	endpoint config.SwarmNodeEndpoint,
+) (*Client, error) {
 	log := logger.GetLogger()
 	host := endpoint.Host
 	if strings.HasPrefix(host, "ssh://") {
-		result, err := openSwarmWorker(ctx, config.SwarmNodeEndpoint{Host: host, SSHKeyPath: endpoint.SSHKeyPath}, log)
+		result, err := openSwarmWorker(
+			ctx,
+			config.SwarmNodeEndpoint{Host: host, SSHKeyPath: endpoint.SSHKeyPath},
+			log,
+		)
 		if err != nil {
 			return nil, err
 		}
@@ -50,6 +58,19 @@ func openContextClient(ctx context.Context, cfg *config.Config, endpoint config.
 		return result, nil
 	}
 
+	opts, verifiedTLS, err := contextClientOptions(endpoint)
+	if err != nil {
+		return nil, err
+	}
+	clients, err := newSDKClients(opts, verifiedTLS)
+	if err != nil {
+		return nil, err
+	}
+	return createDockerClientInstance(clients, cfg, log), nil
+}
+
+func contextClientOptions(endpoint config.SwarmNodeEndpoint) ([]client.Opt, bool, error) {
+	host := endpoint.Host
 	https := strings.HasPrefix(host, "https://")
 	if https {
 		host = "tcp://" + strings.TrimPrefix(host, "https://")
@@ -57,16 +78,13 @@ func openContextClient(ctx context.Context, cfg *config.Config, endpoint config.
 	opts := []client.Opt{
 		client.WithHost(host), client.WithTimeout(10 * time.Second),
 	}
-	if endpoint.TLSPath != "" || https {
+	verifiedTLS := endpoint.TLSPath != "" || https
+	if verifiedTLS {
 		tlsOption, err := swarmWorkerTLSOption(endpoint.TLSPath)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		opts = append(opts, tlsOption, client.WithScheme("https"))
 	}
-	clients, err := newSDKClients(opts, endpoint.TLSPath != "" || https)
-	if err != nil {
-		return nil, err
-	}
-	return createDockerClientInstance(clients, cfg, log), nil
+	return opts, verifiedTLS, nil
 }

@@ -21,7 +21,10 @@ type taskNavigationFactory struct {
 	task dockertypes.SwarmTask
 }
 
-func (factory taskNavigationFactory) ListSwarmServiceTasks(_ context.Context, serviceID string) ([]dockertypes.SwarmTask, error) {
+func (factory taskNavigationFactory) ListSwarmServiceTasks(
+	_ context.Context,
+	serviceID string,
+) ([]dockertypes.SwarmTask, error) {
 	if serviceID == factory.task.ServiceID {
 		return []dockertypes.SwarmTask{factory.task}, nil
 	}

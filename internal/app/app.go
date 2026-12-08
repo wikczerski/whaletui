@@ -48,7 +48,9 @@ func newApp(ctx context.Context, cfg *config.Config, contextName string) (*App, 
 	}
 
 	if cfg.RefreshInterval <= 0 || int64(cfg.RefreshInterval) > math.MaxInt64/int64(time.Second) {
-		return nil, errors.NewConfigError("refresh interval must be a positive number of seconds within the supported duration")
+		return nil, errors.NewConfigError(
+			"refresh interval must be a positive number of seconds within the supported duration",
+		)
 	}
 
 	log := logger.GetLogger()
@@ -171,6 +173,33 @@ func (a *App) Run() error {
 	}
 }
 
+type contextTransition struct {
+	ctx context.Context
+	app *App
+}
+
+// Shutdown gracefully shuts down the application
+func (a *App) Shutdown() {
+	a.sessionMu.Lock()
+	a.closed = true
+	current := a.current
+	a.sessionMu.Unlock()
+	if current != nil {
+		current.closeSession()
+	}
+	a.closeSession()
+}
+
+// GetUI returns the UI instance
+func (a *App) GetUI() *ui.UI {
+	a.sessionMu.Lock()
+	defer a.sessionMu.Unlock()
+	if a.current != nil {
+		return a.current.ui
+	}
+	return a.ui
+}
+
 func (a *App) setCurrentSession(next *App) bool {
 	a.sessionMu.Lock()
 	defer a.sessionMu.Unlock()
@@ -181,11 +210,6 @@ func (a *App) setCurrentSession(next *App) bool {
 	return true
 }
 
-type contextTransition struct {
-	ctx context.Context
-	app *App
-}
-
 func (a *App) runSession(sigChan <-chan os.Signal) (*App, error) {
 	ticker := time.NewTicker(time.Duration(a.cfg.RefreshInterval) * time.Second)
 	defer ticker.Stop()
@@ -194,22 +218,7 @@ func (a *App) runSession(sigChan <-chan os.Signal) (*App, error) {
 	session, cancel := context.WithCancel(a.ctx)
 	defer cancel()
 	transitions := make(chan contextTransition)
-	a.ui.SetDockerContextSwitcher(func(ctx context.Context, name string, showError func(error)) {
-		go func() {
-			next, err := newApp(ctx, a.cfg, name)
-			if err != nil {
-				showError(err)
-				return
-			}
-			select {
-			case transitions <- contextTransition{ctx: ctx, app: next}:
-			case <-session.Done():
-				next.Shutdown()
-			case <-ctx.Done():
-				next.Shutdown()
-			}
-		}()
-	})
+	a.setContextTransitionHandler(session, transitions)
 	uiDone := make(chan error, 1)
 	go func() { uiDone <- a.ui.Start() }()
 	for {
@@ -241,18 +250,6 @@ func (a *App) runSession(sigChan <-chan os.Signal) (*App, error) {
 	}
 }
 
-// Shutdown gracefully shuts down the application
-func (a *App) Shutdown() {
-	a.sessionMu.Lock()
-	a.closed = true
-	current := a.current
-	a.sessionMu.Unlock()
-	if current != nil {
-		current.closeSession()
-	}
-	a.closeSession()
-}
-
 func (a *App) closeSession() {
 	a.shutdown.Do(func() {
 		a.log.Info("Application shutdown started")
@@ -261,16 +258,6 @@ func (a *App) closeSession() {
 		a.closeDockerClient()
 		a.log.Info("Application shutdown completed")
 	})
-}
-
-// GetUI returns the UI instance
-func (a *App) GetUI() *ui.UI {
-	a.sessionMu.Lock()
-	defer a.sessionMu.Unlock()
-	if a.current != nil {
-		return a.current.ui
-	}
-	return a.ui
 }
 
 func (a *App) refreshLoop(ticker *time.Ticker) {
@@ -302,4 +289,26 @@ func (a *App) closeDockerClient() {
 		return
 	}
 	a.log.Info("Docker client closed successfully")
+}
+
+func (a *App) setContextTransitionHandler(
+	session context.Context,
+	transitions chan<- contextTransition,
+) {
+	a.ui.SetDockerContextSwitcher(func(ctx context.Context, name string, showError func(error)) {
+		go func() {
+			next, err := newApp(ctx, a.cfg, name)
+			if err != nil {
+				showError(err)
+				return
+			}
+			select {
+			case transitions <- contextTransition{ctx: ctx, app: next}:
+			case <-session.Done():
+				next.Shutdown()
+			case <-ctx.Done():
+				next.Shutdown()
+			}
+		}()
+	})
 }

@@ -29,9 +29,11 @@ func (transport testRegistryTransport) RoundTrip(req *http.Request) (*http.Respo
 func TestPullImageUsesOnlyMatchingRegistryCredentials(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("DOCKER_CONFIG", dir)
+	hubAuth := base64.StdEncoding.EncodeToString([]byte("hub-user:hub-test-secret"))
+	privateAuth := base64.StdEncoding.EncodeToString([]byte("dev-user:test-secret:with-colon"))
 	config := `{"auths":{
-		"https://index.docker.io/v1/":{"auth":"` + base64.StdEncoding.EncodeToString([]byte("hub-user:hub-test-secret")) + `"},
-		"registry.example:5000":{"auth":"` + base64.StdEncoding.EncodeToString([]byte("dev-user:test-secret:with-colon")) + `"},
+		"https://index.docker.io/v1/":{"auth":"` + hubAuth + `"},
+		"registry.example:5000":{"auth":"` + privateAuth + `"},
 		"tokens.example":{"identitytoken":"test-token"}
 	}}`
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.json"), []byte(config), 0o600))
@@ -40,7 +42,10 @@ func TestPullImageUsesOnlyMatchingRegistryCredentials(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "hub-user", auth.Username)
 	assert.Equal(t, dockerHubAuthServer, auth.ServerAddress)
-	auth, err = imageRegistryCredentials(context.Background(), "tokens.example/project/image:latest")
+	auth, err = imageRegistryCredentials(
+		context.Background(),
+		"tokens.example/project/image:latest",
+	)
 	require.NoError(t, err)
 	assert.Equal(t, "test-token", auth.IdentityToken)
 	auth, err = imageRegistryCredentials(context.Background(), "other.example/project/image:latest")
@@ -53,7 +58,11 @@ func TestPullImageUsesOnlyMatchingRegistryCredentials(t *testing.T) {
 		if r.URL.Path == "/_ping" {
 			headers := http.Header{}
 			headers.Set("Api-Version", "1.51")
-			return &http.Response{StatusCode: http.StatusOK, Header: headers, Body: http.NoBody}, nil
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     headers,
+				Body:       http.NoBody,
+			}, nil
 		}
 		assert.True(t, strings.HasSuffix(r.URL.Path, "/images/create"))
 		token := r.Header.Get(registry.AuthHeader)
@@ -71,7 +80,10 @@ func TestPullImageUsesOnlyMatchingRegistryCredentials(t *testing.T) {
 		} else {
 			assert.Empty(t, *auth)
 		}
-		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Body:       io.NopCloser(strings.NewReader(body)),
+		}, nil
 	})
 	dockerClient, err := client.New(
 		client.WithHost("tcp://daemon.example:2376"),
@@ -85,7 +97,10 @@ func TestPullImageUsesOnlyMatchingRegistryCredentials(t *testing.T) {
 	err = service.PullImage(context.Background(), "registry.example:5000/project/image:v1")
 	require.ErrorContains(t, err, "rejected [redacted]")
 	assert.NotContains(t, err.Error(), "test-secret")
-	require.NoError(t, service.PullImageAnonymous(context.Background(), "registry.example:5000/project/image:v1"))
+	require.NoError(
+		t,
+		service.PullImageAnonymous(context.Background(), "registry.example:5000/project/image:v1"),
+	)
 	assert.Equal(t, int32(2), received.Load())
 }
 
@@ -99,7 +114,11 @@ func TestPullRefusesCredentialsOverPlainTCP(t *testing.T) {
 	t.Cleanup(func() { _ = dockerClient.Close() })
 
 	service := NewImageService(dockerClient, dockerClient, slog.Default(), false)
-	require.ErrorContains(t, service.PullImage(context.Background(), "alpine"), "registry credentials require")
+	require.ErrorContains(
+		t,
+		service.PullImage(context.Background(), "alpine"),
+		"registry credentials require",
+	)
 }
 
 func TestDockerCredentialHelperPrecedenceAndToken(t *testing.T) {
@@ -131,7 +150,10 @@ fi
 `
 	broken := "#!/bin/sh\nprintf '%s\\n' 'test-secret-in-stderr' >&2\nexit 1\n"
 	for name, body := range map[string]string{"specific": specific, "default": defaultHelper, "broken": broken} {
-		require.NoError(t, os.WriteFile(filepath.Join(dir, "docker-credential-"+name), []byte(body), 0o700))
+		require.NoError(
+			t,
+			os.WriteFile(filepath.Join(dir, "docker-credential-"+name), []byte(body), 0o700),
+		)
 	}
 
 	auth, err := imageRegistryCredentials(context.Background(), "registry.example/project/image")

@@ -227,7 +227,10 @@ func (ch *CommandHandler) pullImage(input string) bool {
 	return true
 }
 
-func imagePullFunc(service interfaces.ImageService, anonymous bool) func(context.Context, string) error {
+func imagePullFunc(
+	service interfaces.ImageService,
+	anonymous bool,
+) func(context.Context, string) error {
 	if anonymous {
 		if puller, ok := service.(interface {
 			PullImageAnonymous(context.Context, string) error
@@ -320,7 +323,11 @@ func (ch *CommandHandler) showCommandSuccess(message string) {
 	ch.showCommandMessage(message, tcell.ColorGreen, 2*time.Second)
 }
 
-func (ch *CommandHandler) showCommandMessage(message string, color tcell.Color, duration time.Duration) {
+func (ch *CommandHandler) showCommandMessage(
+	message string,
+	color tcell.Color,
+	duration time.Duration,
+) {
 	if ch.commandInput == nil {
 		return
 	}
@@ -363,11 +370,31 @@ func (ch *CommandHandler) clearError() {
 // getAutocomplete provides command autocomplete suggestions
 func (ch *CommandHandler) getAutocomplete(currentText string) []string {
 	suggestions := []string{
-		"containers", "images", "volumes", "networks",
-		"services", "nodes",
-		"quit", "q", "exit", "reload", "r",
-		"create", "create container", "create volume", "create network", "pull",
-		"docker", "container", "compose", "swarm", "network", "volume", "image", "engine", "context",
+		"containers",
+		"images",
+		"volumes",
+		"networks",
+		"services",
+		"nodes",
+		"quit",
+		"q",
+		"exit",
+		"reload",
+		"r",
+		"create",
+		"create container",
+		"create volume",
+		"create network",
+		"pull",
+		"docker",
+		"container",
+		"compose",
+		"swarm",
+		"network",
+		"volume",
+		"image",
+		"engine",
+		"context",
 	}
 
 	var matches []string

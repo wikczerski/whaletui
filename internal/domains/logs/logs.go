@@ -57,20 +57,6 @@ func (lv *View) LoadLogs() {
 	lv.logRead.Start(lv.ui, 5*time.Second, lv.getResourceLogs, lv.applyLogs)
 }
 
-func (lv *View) applyLogs(logs string, err error) {
-	if err != nil {
-		lv.logsText.SetText(fmt.Sprintf("Error loading logs: %v", err))
-		return
-	}
-
-	if lv.output != logs {
-		lv.output = logs
-		lv.renderLogs()
-	} else if lv.logsText.GetText(false) == "Loading logs..." || strings.HasPrefix(lv.logsText.GetText(false), "Error loading logs:") {
-		lv.renderLogs()
-	}
-}
-
 // Refresh reloads the log tail when following is enabled.
 func (lv *View) Refresh() {
 	if lv.following && !lv.logRead.Pending() {
@@ -89,6 +75,36 @@ func (lv *View) Search(query string) {
 
 // GetSearchTerm returns the active filter for this log view.
 func (lv *View) GetSearchTerm() string { return lv.query }
+
+// GetActions returns the available actions for the logs view
+func (lv *View) GetActions() map[rune]string {
+	services := lv.ui.GetServices()
+	if !services.IsServiceAvailable("logs") {
+		return map[rune]string{}
+	}
+
+	logsService := services.GetLogsService()
+	if logsService == nil {
+		return map[rune]string{}
+	}
+
+	return logsService.GetActions()
+}
+
+func (lv *View) applyLogs(logs string, err error) {
+	if err != nil {
+		lv.logsText.SetText(fmt.Sprintf("Error loading logs: %v", err))
+		return
+	}
+
+	if lv.output != logs {
+		lv.output = logs
+		lv.renderLogs()
+	} else if text := lv.logsText.GetText(false); text == "Loading logs..." ||
+		strings.HasPrefix(text, "Error loading logs:") {
+		lv.renderLogs()
+	}
+}
 
 func (lv *View) renderLogs() {
 	text := lv.output
@@ -119,21 +135,6 @@ func (lv *View) saveLogs() {
 		return
 	}
 	lv.ui.ShowInfo("Saved logs to " + file.Name())
-}
-
-// GetActions returns the available actions for the logs view
-func (lv *View) GetActions() map[rune]string {
-	services := lv.ui.GetServices()
-	if !services.IsServiceAvailable("logs") {
-		return map[rune]string{}
-	}
-
-	logsService := services.GetLogsService()
-	if logsService == nil {
-		return map[rune]string{}
-	}
-
-	return logsService.GetActions()
 }
 
 // createView creates the logs view UI components

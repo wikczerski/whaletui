@@ -41,11 +41,15 @@ func TestSwarmWorkerVerifiesEndpointAndContainer(t *testing.T) {
 			body = string(data)
 		case strings.Contains(r.URL.Path, "/containers/") && strings.HasSuffix(r.URL.Path, "/json"):
 			inspections.Add(1)
-			body = `{"Id":"complete-container-id","Config":{"Labels":{"com.docker.swarm.task.id":"selected-task","com.docker.swarm.service.id":"selected-service"}}}`
+			body = `{"Id":"complete-container-id","Config":{"Labels":{"com.docker.swarm.task.id"` +
+				`:"selected-task","com.docker.swarm.service.id":"selected-service"}}}`
 		default:
 			return &http.Response{StatusCode: http.StatusNotFound, Body: http.NoBody}, nil
 		}
-		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Body:       io.NopCloser(strings.NewReader(body)),
+		}, nil
 	})
 	workerClient, err := client.New(client.WithHost("tcp://worker.example:2376"),
 		client.WithScheme("https"), client.WithHTTPClient(&http.Client{Transport: transport}))
@@ -102,16 +106,38 @@ func TestSwarmNodeContextIsExplicitAndRejectsInsecureTLS(t *testing.T) {
 	require.NoError(t, os.MkdirAll(location, 0o700))
 	require.NoError(t, os.MkdirAll(tlsLocation, 0o700))
 	contextPath := filepath.Join(location, "meta.json")
-	require.NoError(t, os.WriteFile(contextPath, []byte(`{"Name":"build-node","Endpoints":{"docker":{"Host":"tcp://worker.example:2376","SkipTLSVerify":false}}}`), 0o600))
+	require.NoError(
+		t,
+		os.WriteFile(
+			contextPath,
+			[]byte(
+				`{"Name":"build-node","Endpoints":`+
+					`{"docker":{"Host":"tcp://worker.example:2376","SkipTLSVerify":false}}}`,
+			),
+			0o600,
+		),
+	)
 	endpoint, err := resolveSwarmEndpoint(config.SwarmNodeEndpoint{Context: "build-node"})
 	require.NoError(t, err)
 	require.Equal(t, "tcp://worker.example:2376", endpoint.Host)
 	require.Equal(t, tlsLocation, endpoint.TLSPath)
 
-	require.NoError(t, os.WriteFile(contextPath, []byte(`{"Name":"build-node","Endpoints":{"docker":{"Host":"tcp://worker.example:2376","SkipTLSVerify":true}}}`), 0o600))
+	require.NoError(
+		t,
+		os.WriteFile(
+			contextPath,
+			[]byte(
+				`{"Name":"build-node","Endpoints":`+
+					`{"docker":{"Host":"tcp://worker.example:2376","SkipTLSVerify":true}}}`,
+			),
+			0o600,
+		),
+	)
 	_, err = resolveSwarmEndpoint(config.SwarmNodeEndpoint{Context: "build-node"})
 	require.ErrorContains(t, err, "disables TLS verification")
-	_, err = resolveSwarmEndpoint(config.SwarmNodeEndpoint{Context: "build-node", Host: "unix:///var/run/docker.sock"})
+	_, err = resolveSwarmEndpoint(
+		config.SwarmNodeEndpoint{Context: "build-node", Host: "unix:///var/run/docker.sock"},
+	)
 	require.ErrorContains(t, err, "supplies its own host")
 }
 
@@ -122,7 +148,11 @@ func TestSwarmWorkerRequiresExplicitTransport(t *testing.T) {
 		"tcp://worker.example:2376?insecure=true",
 	} {
 		t.Run(host, func(t *testing.T) {
-			_, err := openSwarmWorker(context.Background(), config.SwarmNodeEndpoint{Host: host}, logger.GetLogger())
+			_, err := openSwarmWorker(
+				context.Background(),
+				config.SwarmNodeEndpoint{Host: host},
+				logger.GetLogger(),
+			)
 			require.Error(t, err)
 		})
 	}

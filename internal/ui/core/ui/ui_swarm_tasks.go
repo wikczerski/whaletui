@@ -15,7 +15,7 @@ func (ui *UI) ShowSwarmServiceTasks(serviceID, serviceName string) {
 		ListSwarmServiceTasks(context.Context, string) ([]dockertypes.SwarmTask, error)
 	})
 	if !ok {
-		ui.ShowError(errors.New("Swarm task listing is unavailable"))
+		ui.ShowError(errors.New("the Swarm task listing is unavailable"))
 		return
 	}
 	if ui.swarmTasksView != nil {
@@ -42,7 +42,8 @@ func (ui *UI) isSwarmTaskTable() bool {
 }
 
 func (ui *UI) canActOnCurrentSwarmTask(task dockertypes.SwarmTask) bool {
-	if !ui.isSwarmTaskTable() || ui.IsModalActive() || ui.app.GetFocus() != ui.swarmTasksView.GetTable() {
+	if !ui.isSwarmTaskTable() || ui.IsModalActive() ||
+		ui.app.GetFocus() != ui.swarmTasksView.GetTable() {
 		return false
 	}
 	selected := ui.swarmTasksView.GetSelectedItem()

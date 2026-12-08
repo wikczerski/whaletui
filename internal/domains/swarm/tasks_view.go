@@ -28,7 +28,16 @@ func NewTasksView(
 	serviceID, serviceName string,
 	list func(context.Context, string) ([]dockertypes.SwarmTask, error),
 ) *TasksView {
-	headers := []string{"Task", "Slot", "Node", "State", "Desired", "Container", "Access", "Message"}
+	headers := []string{
+		"Task",
+		"Slot",
+		"Node",
+		"State",
+		"Desired",
+		"Container",
+		"Access",
+		"Message",
+	}
 	base := uishared.NewBaseView[dockertypes.SwarmTask](ui, constants.ViewSwarmTasks, headers)
 	view := &TasksView{BaseView: base, serviceName: serviceName}
 	base.SetFormatter(utils.NewTableFormatterFromTheme(ui.GetThemeManager()))
@@ -45,8 +54,16 @@ func NewTasksView(
 	return view
 }
 
+// ActionText is the task table's keyboard legend.
+func (v *TasksView) ActionText() string {
+	return "<l> Task logs\n<i> Inspect container\n<m> Stats\n<a> Attach\n<A> Command shell\n" +
+		"<e> Exec\n<s> Start\n<S> Stop\n<r> Restart\n<d> Remove"
+}
+
 func (v *TasksView) addTaskStatus() {
-	status := tview.NewTextView().SetText("Loading tasks…").SetTextColor(v.GetUI().GetThemeManager().GetTextColor())
+	status := tview.NewTextView().
+		SetText("Loading tasks…").
+		SetTextColor(v.GetUI().GetThemeManager().GetTextColor())
 	v.GetView().(*tview.Flex).AddItem(status, 1, 0, false)
 	v.GetTable().SetSelectionChangedFunc(func(_, _ int) {
 		if task := v.GetSelectedItem(); task != nil {
@@ -57,12 +74,6 @@ func (v *TasksView) addTaskStatus() {
 			status.SetText("No tasks for this service")
 		}
 	})
-}
-
-// ActionText is the task table's keyboard legend.
-func (v *TasksView) ActionText() string {
-	return "<l> Task logs\n<i> Inspect container\n<m> Stats\n<a> Attach\n<A> Command shell\n" +
-		"<e> Exec\n<s> Start\n<S> Stop\n<r> Restart\n<d> Remove"
 }
 
 func (v *TasksView) actions() map[rune]string {
@@ -178,9 +189,14 @@ func (v *TasksView) handleAction(key rune, task dockertypes.SwarmTask) {
 	}
 	if !v.canAct(task) {
 		if task.OnConnectedNode {
-			v.GetUI().ShowError(errors.New("this task's container is unavailable on the connected engine"))
+			v.GetUI().
+				ShowError(errors.New("this task's container is unavailable on the connected engine"))
 		} else {
-			v.GetUI().ShowError(fmt.Errorf("container actions require a configured Docker engine for node %s (%s)", taskNode(task), task.NodeID))
+			v.GetUI().
+				ShowError(fmt.Errorf(
+					"container actions require a configured Docker engine for node %s (%s)",
+					taskNode(task), task.NodeID,
+				))
 		}
 		return
 	}
@@ -192,7 +208,8 @@ func (v *TasksView) handleAction(key rune, task dockertypes.SwarmTask) {
 }
 
 func (v *TasksView) refreshWhenVisible() {
-	if dashboard, ok := v.GetUI().(interface{ GetCurrentView() any }); ok && dashboard.GetCurrentView() == v {
+	if dashboard, ok := v.GetUI().(interface{ GetCurrentView() any }); ok &&
+		dashboard.GetCurrentView() == v {
 		v.Refresh()
 	}
 }

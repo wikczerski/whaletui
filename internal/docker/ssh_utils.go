@@ -103,7 +103,10 @@ func tryCreateDockerClient(
 	return createClient(cfg, log, host, sshConn, clients), nil
 }
 
-func createSSHConnection(host, keyPath, password string, log *slog.Logger) (*dockerssh.SSHConnection, error) {
+func createSSHConnection(
+	host, keyPath, password string,
+	log *slog.Logger,
+) (*dockerssh.SSHConnection, error) {
 	username, hostname, port, err := dockerssh.ParseSSHHost(host)
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse SSH host: %w", err)

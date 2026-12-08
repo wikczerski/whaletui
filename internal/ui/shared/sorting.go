@@ -23,7 +23,10 @@ func (bv *BaseView[T]) SortColumns() []SortColumn {
 			if !bv.formatter.IsColumnVisibleForView(columnType, bv.viewName) {
 				continue
 			}
-			if title := bv.formatter.GetColumnDisplayNameForView(columnType, bv.viewName); title != "" {
+			if title := bv.formatter.GetColumnDisplayNameForView(
+				columnType,
+				bv.viewName,
+			); title != "" {
 				label = title
 			}
 		}

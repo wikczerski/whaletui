@@ -16,23 +16,15 @@ import (
 )
 
 // RunWorkflow runs an argument-vector Docker command against the dashboard's engine.
-func (c *Client) RunWorkflow(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
-	var endpoint []string
-	switch {
-	case c.contextName != "":
-		if host := c.cli.DaemonHost(); strings.HasPrefix(host, "unix://") || strings.HasPrefix(host, "npipe://") {
-			endpoint = []string{"--host", host}
-		} else {
-			endpoint = []string{"--context", c.contextName}
-		}
-	case c.sshConn != nil || c.sshCtx != nil:
-		host := c.cfg.RemoteHost
-		if !strings.HasPrefix(host, "ssh://") || c.cfg.SSHKeyPath != "" || c.cfg.SSHPassword != "" {
-			return errors.New("this workflow needs a Docker CLI context for the SSH engine")
-		}
-		endpoint = []string{"--host", host}
-	default:
-		endpoint = []string{"--host", c.cli.DaemonHost()}
+func (c *Client) RunWorkflow(
+	ctx context.Context,
+	args []string,
+	stdin io.Reader,
+	stdout, stderr io.Writer,
+) error {
+	endpoint, err := c.workflowEndpoint()
+	if err != nil {
+		return err
 	}
 	if endpoint[0] == "--context" || strings.HasPrefix(endpoint[1], "ssh://") {
 		if err := c.verifyWorkflowEngine(ctx, endpoint); err != nil {
@@ -40,6 +32,25 @@ func (c *Client) RunWorkflow(ctx context.Context, args []string, stdin io.Reader
 		}
 	}
 	return runDockerCLI(ctx, append(endpoint, args...), stdin, stdout, stderr)
+}
+
+func (c *Client) workflowEndpoint() ([]string, error) {
+	switch {
+	case c.contextName != "":
+		if host := c.cli.DaemonHost(); strings.HasPrefix(host, "unix://") ||
+			strings.HasPrefix(host, "npipe://") {
+			return []string{"--host", host}, nil
+		}
+		return []string{"--context", c.contextName}, nil
+	case c.sshConn != nil || c.sshCtx != nil:
+		host := c.cfg.RemoteHost
+		if !strings.HasPrefix(host, "ssh://") || c.cfg.SSHKeyPath != "" || c.cfg.SSHPassword != "" {
+			return nil, errors.New("this workflow needs a Docker CLI context for the SSH engine")
+		}
+		return []string{"--host", host}, nil
+	default:
+		return []string{"--host", c.cli.DaemonHost()}, nil
+	}
 }
 
 func (c *Client) verifyWorkflowEngine(ctx context.Context, endpoint []string) error {
@@ -50,16 +61,28 @@ func (c *Client) verifyWorkflowEngine(ctx context.Context, endpoint []string) er
 		return fmt.Errorf("check dashboard engine identity: %w", err)
 	}
 	if endpoint[0] == "--context" {
-		if _, err := resolveSwarmEndpoint(config.SwarmNodeEndpoint{Context: endpoint[1]}); err != nil {
+		if _, err := resolveSwarmEndpoint(
+			config.SwarmNodeEndpoint{Context: endpoint[1]},
+		); err != nil {
 			return err
 		}
 	}
 	var actual, stderr bytes.Buffer
-	if err := runDockerCLI(ctx, append(append([]string(nil), endpoint...), "info", "--format", "{{.ID}}"), nil, &actual, &stderr); err != nil {
-		return fmt.Errorf("check Docker CLI engine identity: %w %s", err, strings.TrimSpace(stderr.String()))
+	if err := runDockerCLI(
+		ctx,
+		append(append([]string(nil), endpoint...), "info", "--format", "{{.ID}}"),
+		nil,
+		&actual,
+		&stderr,
+	); err != nil {
+		return fmt.Errorf(
+			"check Docker CLI engine identity: %w %s",
+			err,
+			strings.TrimSpace(stderr.String()),
+		)
 	}
 	if info.Info.ID == "" || strings.TrimSpace(actual.String()) != info.Info.ID {
-		return errors.New("Docker CLI resolved a different engine from the dashboard")
+		return errors.New("the Docker CLI resolved a different engine from the dashboard")
 	}
 	return nil
 }
@@ -74,8 +97,14 @@ func (c *Client) ListContexts(ctx context.Context, out io.Writer) error {
 	return err
 }
 
-func runDockerCLI(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
-	cmd := exec.CommandContext(ctx, "docker", args...) //nolint:gosec // Docker arguments pass through without a shell.
+func runDockerCLI(
+	ctx context.Context,
+	args []string,
+	stdin io.Reader,
+	stdout, stderr io.Writer,
+) error {
+	// #nosec G204 -- The executable is fixed and its arguments are passed without a shell.
+	cmd := exec.CommandContext(ctx, "docker", args...)
 	configureWorkflowProcess(cmd)
 	cmd.WaitDelay = 4 * time.Second
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
@@ -97,7 +126,7 @@ func runDockerCLI(ctx context.Context, args []string, stdin io.Reader, stdout, s
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		return fmt.Errorf("Docker CLI: %w", err)
+		return fmt.Errorf("the Docker CLI: %w", err)
 	}
 	return nil
 }

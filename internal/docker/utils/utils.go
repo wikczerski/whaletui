@@ -163,7 +163,13 @@ func ParseImageRepository(repoTags []string) (repository, tag string) {
 	}
 
 	reference := repoTags[0]
-	if tagStart := strings.LastIndexByte(reference, ':'); tagStart > strings.LastIndexByte(reference, '/') {
+	if tagStart := strings.LastIndexByte(
+		reference,
+		':',
+	); tagStart > strings.LastIndexByte(
+		reference,
+		'/',
+	) {
 		return reference[:tagStart], reference[tagStart+1:]
 	}
 	return reference, "<none>"

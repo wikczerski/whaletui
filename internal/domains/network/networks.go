@@ -115,9 +115,15 @@ func (nv *NetworksView) handleAction(key rune, item *shared.Network) {
 	}
 	switch key {
 	case 'd', 'r':
-		nv.handlers.HandleDeleteAction("network", item.ID, item.Name, func(ctx context.Context, id string, _ bool) error {
-			return service.RemoveNetwork(ctx, id)
-		}, nv.Refresh)
+		nv.handlers.HandleDeleteAction(
+			"network",
+			item.ID,
+			item.Name,
+			func(ctx context.Context, id string, _ bool) error {
+				return service.RemoveNetwork(ctx, id)
+			},
+			nv.Refresh,
+		)
 	case 'i':
 		nv.handlers.HandleInspectAction("network", item.ID, service.InspectNetwork)
 	}

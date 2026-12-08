@@ -47,7 +47,7 @@ func (s *logsService) GetLogs(
 		}); ok {
 			return service.GetTaskLogs(ctx, resourceID)
 		}
-		return "", errors.New("Swarm task logs service not available")
+		return "", errors.New("the Swarm task logs service not available")
 	default:
 		return "", fmt.Errorf("unsupported resource type: %s", resourceType)
 	}

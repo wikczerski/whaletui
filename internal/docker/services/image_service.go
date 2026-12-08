@@ -75,6 +75,36 @@ func (s *ImageService) PullImageAnonymous(ctx context.Context, reference string)
 	return s.pull(ctx, reference, registry.AuthConfig{})
 }
 
+// InspectImage inspects an image
+func (s *ImageService) InspectImage(ctx context.Context, id string) (map[string]any, error) {
+	imageInfo, err := s.cli.ImageInspect(ctx, id)
+	if err != nil {
+		return nil, fmt.Errorf("image inspect failed %s: %w", id, err)
+	}
+	return utils.MarshalToMap(imageInfo.InspectResponse)
+}
+
+// RemoveImage removes an image
+func (s *ImageService) RemoveImage(ctx context.Context, id string, force bool) error {
+	if err := utils.ValidateID(id, "image ID"); err != nil {
+		return err
+	}
+
+	opts := client.ImageRemoveOptions{
+		Force:         force,
+		PruneChildren: true, // Remove dependent images by default
+	}
+
+	_, err := s.cli.ImageRemove(ctx, id, opts)
+	if err != nil {
+		return fmt.Errorf("failed to remove image %s: %w", id, err)
+	}
+
+	return nil
+}
+
+// Helper methods
+
 func (s *ImageService) pull(ctx context.Context, reference string, auth registry.AuthConfig) error {
 	var encoded string
 	if auth != (registry.AuthConfig{}) {
@@ -149,36 +179,6 @@ func readPullProgress(stream io.Reader) error {
 		}
 	}
 }
-
-// InspectImage inspects an image
-func (s *ImageService) InspectImage(ctx context.Context, id string) (map[string]any, error) {
-	imageInfo, err := s.cli.ImageInspect(ctx, id)
-	if err != nil {
-		return nil, fmt.Errorf("image inspect failed %s: %w", id, err)
-	}
-	return utils.MarshalToMap(imageInfo.InspectResponse)
-}
-
-// RemoveImage removes an image
-func (s *ImageService) RemoveImage(ctx context.Context, id string, force bool) error {
-	if err := utils.ValidateID(id, "image ID"); err != nil {
-		return err
-	}
-
-	opts := client.ImageRemoveOptions{
-		Force:         force,
-		PruneChildren: true, // Remove dependent images by default
-	}
-
-	_, err := s.cli.ImageRemove(ctx, id, opts)
-	if err != nil {
-		return fmt.Errorf("failed to remove image %s: %w", id, err)
-	}
-
-	return nil
-}
-
-// Helper methods
 
 func (s *ImageService) getImageList(ctx context.Context) ([]image.Summary, error) {
 	result, err := s.cli.ImageList(ctx, client.ImageListOptions{})

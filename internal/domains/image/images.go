@@ -124,9 +124,15 @@ func (iv *ImagesView) handleAction(key rune, item *shared.Image) {
 	}
 	switch key {
 	case 'd', 'r':
-		iv.handlers.HandleDeleteAction("image", item.ID, iv.GetItemName(*item), func(ctx context.Context, id string, _ bool) error {
-			return service.RemoveImage(ctx, id, false)
-		}, iv.Refresh)
+		iv.handlers.HandleDeleteAction(
+			"image",
+			item.ID,
+			iv.GetItemName(*item),
+			func(ctx context.Context, id string, _ bool) error {
+				return service.RemoveImage(ctx, id, false)
+			},
+			iv.Refresh,
+		)
 	case 'i':
 		iv.handlers.HandleInspectAction("image", item.ID, service.InspectImage)
 	}

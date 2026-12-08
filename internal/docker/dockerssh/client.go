@@ -169,7 +169,11 @@ func (s *SSHClient) Connect() (*SSHConnection, error) {
 }
 
 // ConnectWithKey opens a cancellable SSH connection without reading the terminal.
-func ConnectWithKey(ctx context.Context, host, port, user, keyPath string, log *slog.Logger) (*SSHConnection, error) {
+func ConnectWithKey(
+	ctx context.Context,
+	host, port, user, keyPath string,
+	log *slog.Logger,
+) (*SSHConnection, error) {
 	s := &SSHClient{host: host, port: port, config: createSSHConfig(user, log, keyPath, "", false)}
 	if len(s.config.Auth) == 0 {
 		return nil, errors.New("no usable SSH private key for the Swarm node")
@@ -196,7 +200,9 @@ func ConnectWithKey(ctx context.Context, host, port, user, keyPath string, log *
 	})
 }
 
-func (s *SSHClient) connect(dial func(string, *ssh.ClientConfig) (*ssh.Client, error)) (*SSHConnection, error) {
+func (s *SSHClient) connect(
+	dial func(string, *ssh.ClientConfig) (*ssh.Client, error),
+) (*SSHConnection, error) {
 	if s.host == "" {
 		return nil, errors.New("hostname cannot be empty")
 	}

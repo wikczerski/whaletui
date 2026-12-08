@@ -176,7 +176,7 @@ func (s *SwarmService) inspectTask(ctx context.Context, taskID string) (swarm.Ta
 		return swarm.Task{}, fmt.Errorf("inspect task %s: %w", taskID, err)
 	}
 	if task.ID != taskID {
-		return swarm.Task{}, fmt.Errorf("Docker returned a different task for %s", taskID)
+		return swarm.Task{}, fmt.Errorf("the Docker returned a different task for %s", taskID)
 	}
 	return task, nil
 }

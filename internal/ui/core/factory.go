@@ -139,11 +139,17 @@ type containerServiceAdapter struct {
 	terminal *services.ContainerService
 }
 
-func (a *containerServiceAdapter) AttachTerminal(ctx context.Context, id string) (*services.ContainerTerminal, error) {
+func (a *containerServiceAdapter) AttachTerminal(
+	ctx context.Context,
+	id string,
+) (*services.ContainerTerminal, error) {
 	return a.terminal.AttachTerminal(ctx, id)
 }
 
-func (a *containerServiceAdapter) GetContainerStats(ctx context.Context, id string) (dockertypes.StatsResponse, error) {
+func (a *containerServiceAdapter) GetContainerStats(
+	ctx context.Context,
+	id string,
+) (dockertypes.StatsResponse, error) {
 	return a.stats(ctx, id)
 }
 

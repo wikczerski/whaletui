@@ -19,12 +19,18 @@ func (ui *UI) attachTerminal(containerID, containerName string) {
 		return
 	}
 
-	ui.attachTerminalWith(containerName, func(ctx context.Context) (*services.ContainerTerminal, error) {
-		return service.AttachTerminal(ctx, containerID)
-	})
+	ui.attachTerminalWith(
+		containerName,
+		func(ctx context.Context) (*services.ContainerTerminal, error) {
+			return service.AttachTerminal(ctx, containerID)
+		},
+	)
 }
 
-func (ui *UI) attachTerminalWith(containerName string, attach func(context.Context) (*services.ContainerTerminal, error)) {
+func (ui *UI) attachTerminalWith(
+	containerName string,
+	attach func(context.Context) (*services.ContainerTerminal, error),
+) {
 	ctx := ui.ReadContext()
 	var err error
 	if !ui.app.Suspend(func() {

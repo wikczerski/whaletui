@@ -22,12 +22,20 @@ type creationFactory struct {
 	received chan []string
 }
 
-func (f *creationFactory) CreateContainer(_ context.Context, name, image string, command []string) error {
+func (f *creationFactory) CreateContainer(
+	_ context.Context,
+	name, image string,
+	command []string,
+) error {
 	f.received <- append([]string{"container", name, image}, command...)
 	return nil
 }
 
-func (f *creationFactory) CreateInteractiveContainer(_ context.Context, name, image string, command []string) error {
+func (f *creationFactory) CreateInteractiveContainer(
+	_ context.Context,
+	name, image string,
+	command []string,
+) error {
 	f.received <- append([]string{"container", "-it", name, image}, command...)
 	return nil
 }

@@ -32,34 +32,48 @@ func (ch *CommandHandler) createResource(input string) bool {
 		return ch.runWorkflow(workflow)
 	}
 	if len(args) > 1 && args[0] == "network" && strings.HasPrefix(args[1], "-") {
-		return ch.runWorkflow(cliWorkflow("network", append([]string{"create"}, args[1:]...), false))
+		return ch.runWorkflow(
+			cliWorkflow("network", append([]string{"create"}, args[1:]...), false),
+		)
 	}
+	args, interactive, err := validateResourceArgs(args)
+	if err != nil {
+		ch.showCommandError(err.Error())
+		return false
+	}
+	return ch.createBasicResource(args, interactive)
+}
+
+func validateResourceArgs(args []string) ([]string, bool, error) {
 	interactive := len(args) >= 2 && args[0] == "container" && args[1] == "-it"
 	if interactive {
 		args = append(args[:1], args[2:]...)
 	}
 	if len(args) < 2 || args[1] == "" {
-		ch.showCommandError("Usage: create <container|volume|network> <name> [options]")
-		return false
+		return nil, false, errors.New("usage: create <container|volume|network> <name> [options]")
 	}
 
-	kind, name := args[0], args[1]
+	kind := args[0]
 	switch kind {
 	case "container":
 		if len(args) < 3 || args[2] == "" {
-			ch.showCommandError("Usage: create container [-it] <name> <image> [command ...]")
-			return false
+			return nil, false, errors.New(
+				"usage: create container [-it] <name> <image> [command ...]",
+			)
 		}
 	case "volume", "network":
 		if len(args) > 3 {
-			ch.showCommandError("Usage: create " + kind + " <name> [driver]")
-			return false
+			return nil, false, errors.New("usage: create " + kind + " <name> [driver]")
 		}
 	default:
-		ch.showCommandError("Choose container, volume, or network")
-		return false
+		return nil, false, errors.New("choose container, volume, or network")
 	}
 
+	return args, interactive, nil
+}
+
+func (ch *CommandHandler) createBasicResource(args []string, interactive bool) bool {
+	kind, name := args[0], args[1]
 	creator, ok := ch.ui.GetServices().(resourceCreator)
 	if !ok {
 		ch.ui.ShowError(errors.New("resource creation is unavailable"))
@@ -74,7 +88,12 @@ func (ch *CommandHandler) createResource(input string) bool {
 	return true
 }
 
-func createDockerResource(ctx context.Context, creator resourceCreator, args []string, interactive bool) error {
+func createDockerResource(
+	ctx context.Context,
+	creator resourceCreator,
+	args []string,
+	interactive bool,
+) error {
 	kind, name := args[0], args[1]
 	if kind == "container" {
 		if interactive {
@@ -101,10 +120,12 @@ func (ch *CommandHandler) showResourceResult(message string) {
 
 // splitResourceArgs handles quotes and escapes without invoking a shell or interpolating text.
 func splitResourceArgs(input string) ([]string, error) {
-	var args []string
-	var word strings.Builder
-	var quote rune
-	var escaped, started bool
+	var (
+		args             []string
+		word             strings.Builder
+		quote            rune
+		escaped, started bool
+	)
 	characters := []rune(input)
 	for index, character := range characters {
 		switch {
@@ -133,11 +154,15 @@ func splitResourceArgs(input string) ([]string, error) {
 			started = true
 		}
 	}
+	return finishResourceArgs(args, word.String(), quote, started)
+}
+
+func finishResourceArgs(args []string, word string, quote rune, started bool) ([]string, error) {
 	if quote != 0 {
 		return nil, errors.New("unfinished quote in command")
 	}
 	if started {
-		args = append(args, word.String())
+		args = append(args, word)
 	}
 	return args, nil
 }

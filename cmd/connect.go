@@ -49,7 +49,8 @@ func setupConnectFlags() {
 		String("host", "", "Remote Docker host (e.g., 192.168.1.100, tcp://192.168.1.100, or ssh://user@host)")
 	connectCmd.Flags().
 		String("user", "", "SSH username for remote host connection (not needed if host includes ssh:// scheme)")
-	connectCmd.Flags().Int("port", 0, "Override the connection port (defaults to the port in the URL or the protocol default)")
+	connectCmd.Flags().
+		Int("port", 0, "Override the connection port (defaults to the port in the URL or the protocol default)")
 	connectCmd.Flags().Bool("diagnose", false, "Run SSH connection diagnostics before connecting")
 	connectCmd.Flags().
 		StringVar(&sshKeyPath, "ssh-key-path", "", "Path to SSH private key file for authentication")
@@ -122,7 +123,11 @@ func validateConnectParameters(host, user string) error {
 	return nil
 }
 
-func loadAndConfigureConnection(cmd *cobra.Command, host, user string, port int) (*config.Config, error) {
+func loadAndConfigureConnection(
+	cmd *cobra.Command,
+	host, user string,
+	port int,
+) (*config.Config, error) {
 	cfg, err := config.Load()
 	if err != nil {
 		return nil, err
@@ -149,7 +154,7 @@ func configureRemoteConnection(cfg *config.Config, host, user string, port int) 
 		return fmt.Errorf("invalid Docker endpoint: %w", err)
 	}
 	if endpoint.Hostname() == "" || (endpoint.Scheme != "ssh" && endpoint.Scheme != "tcp") {
-		return errors.New("Docker endpoint must specify an SSH or TCP host")
+		return errors.New("the Docker endpoint must specify an SSH or TCP host")
 	}
 	if port != 0 {
 		endpoint.Host = net.JoinHostPort(endpoint.Hostname(), strconv.Itoa(port))

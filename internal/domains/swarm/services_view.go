@@ -82,8 +82,9 @@ func (v *ServicesView) handleServiceScaling(
 		return
 	}
 
+	replicas := uint64(newReplicas)
 	v.mutation.run(v.GetUI(), func(operationCtx context.Context) error {
-		return v.presenter.ScaleService(operationCtx, selectedService.ID, uint64(newReplicas))
+		return v.presenter.ScaleService(operationCtx, selectedService.ID, replicas)
 	}, func(err error) {
 		if err != nil {
 			v.handleScaleError(ctx, selectedService, newReplicas, err)
@@ -179,9 +180,10 @@ func (v *ServicesView) handleTryDifferentReplicaCount(
 			return nil, err
 		}
 		return func() {
-			v.GetUI().ShowServiceScaleModal(service.Name, currentReplicas, func(differentReplicas int) {
-				v.handleDifferentReplicaCount(service, differentReplicas)
-			})
+			v.GetUI().
+				ShowServiceScaleModal(service.Name, currentReplicas, func(differentReplicas int) {
+					v.handleDifferentReplicaCount(service, differentReplicas)
+				})
 		}, nil
 	})
 }
@@ -196,11 +198,13 @@ func (v *ServicesView) handleDifferentReplicaCount(
 		return
 	}
 
+	replicas := uint64(differentReplicas)
 	v.mutation.run(v.GetUI(), func(ctx context.Context) error {
-		return v.presenter.ScaleService(ctx, service.ID, uint64(differentReplicas))
+		return v.presenter.ScaleService(ctx, service.ID, replicas)
 	}, func(err error) {
 		if err != nil {
-			v.GetUI().ShowError(fmt.Errorf("failed to scale service to %d replicas: %w", differentReplicas, err))
+			v.GetUI().
+				ShowError(fmt.Errorf("failed to scale service to %d replicas: %w", differentReplicas, err))
 			return
 		}
 		v.GetUI().ShowInfo(fmt.Sprintf("Service '%s' successfully scaled to %d replicas",

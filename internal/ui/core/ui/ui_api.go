@@ -113,7 +113,11 @@ func (ui *UI) ShowDetails(details any) {
 	if detailsView, ok := details.(tview.Primitive); ok {
 		ui.showDetails(detailsView)
 	} else {
-		ui.log.Warn("ShowDetails called with non-Primitive type", "type", fmt.Sprintf("%T", details))
+		ui.log.Warn(
+			"ShowDetails called with non-Primitive type",
+			"type",
+			fmt.Sprintf("%T", details),
+		)
 	}
 }
 

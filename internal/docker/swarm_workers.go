@@ -60,11 +60,9 @@ func (c *Client) getSwarmWorker(ctx context.Context, nodeID string) (*Client, er
 		)
 	}
 	pool := &c.workers
-	pool.mu.Lock()
-	cached, closed := pool.clients[nodeID], pool.closed
-	pool.mu.Unlock()
+	cached, closed := pool.lookup(nodeID)
 	if closed {
-		return nil, errors.New("Swarm worker connections are closed")
+		return nil, errors.New("the Swarm worker connections are closed")
 	}
 	if cached != nil {
 		if err := cached.verifySwarmNode(ctx, nodeID); err != nil {
@@ -83,6 +81,14 @@ func (c *Client) getSwarmWorker(ctx context.Context, nodeID string) (*Client, er
 		_ = worker.Close()
 		return nil, err
 	}
+	return pool.cache(ctx, nodeID, worker)
+}
+
+func (pool *swarmWorkerPool) cache(
+	ctx context.Context,
+	nodeID string,
+	worker *Client,
+) (*Client, error) {
 	pool.mu.Lock()
 	defer pool.mu.Unlock()
 	if pool.closed || ctx.Err() != nil {
@@ -90,7 +96,7 @@ func (c *Client) getSwarmWorker(ctx context.Context, nodeID string) (*Client, er
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		return nil, errors.New("Swarm worker connections are closed")
+		return nil, errors.New("the Swarm worker connections are closed")
 	}
 	if pool.clients == nil {
 		pool.clients = make(map[string]*Client)
@@ -101,6 +107,12 @@ func (c *Client) getSwarmWorker(ctx context.Context, nodeID string) (*Client, er
 	}
 	pool.clients[nodeID] = worker
 	return worker, nil
+}
+
+func (p *swarmWorkerPool) lookup(nodeID string) (*Client, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.clients[nodeID], p.closed
 }
 
 func (p *swarmWorkerPool) discard(nodeID string, worker *Client) {

@@ -29,19 +29,11 @@ func (ui *UI) CanActOnSwarmTask(task dockertypes.SwarmTask) bool {
 
 // ActOnSwarmTask routes container actions to the engine that owns the selected task.
 func (ui *UI) ActOnSwarmTask(task dockertypes.SwarmTask, key rune, onRefresh func()) {
-	if !ui.CanActOnSwarmTask(task) {
-		if task.ContainerID == "" {
-			ui.ShowError(errors.New("this task has no container"))
-		} else {
-			node := task.NodeName
-			if node == "" {
-				node = task.NodeID
-			}
-			ui.ShowError(fmt.Errorf("container actions require a configured Docker endpoint for node %s (%s)", node, task.NodeID))
-		}
+	resolver, ok := ui.services.(swarmContainerResolver)
+	if !ok || !ui.CanActOnSwarmTask(task) {
+		ui.showUnavailableSwarmAction(task)
 		return
 	}
-	resolver := ui.services.(swarmContainerResolver)
 	target := func(ctx context.Context) (*docker.Client, error) {
 		client, err := resolver.ResolveSwarmTaskContainer(ctx, task)
 		if errors.Is(err, docker.ErrStaleSwarmTask) && onRefresh != nil {
@@ -49,13 +41,7 @@ func (ui *UI) ActOnSwarmTask(task dockertypes.SwarmTask, key rune, onRefresh fun
 		}
 		return client, err
 	}
-	name := task.ContainerName
-	if name == "" {
-		name = task.Name
-	}
-	if name == "" {
-		name = shared.TruncName(task.ContainerID, 12)
-	}
+	name := swarmTaskContainerName(task)
 	if action := swarmLifecycleAction(key); action != "" {
 		ui.runSwarmTaskLifecycle(task.ContainerID, name, key, action, target, onRefresh)
 		return
@@ -80,6 +66,35 @@ func (ui *UI) ActOnSwarmTask(task dockertypes.SwarmTask, key rune, onRefresh fun
 	}()
 }
 
+func swarmTaskContainerName(task dockertypes.SwarmTask) string {
+	name := task.ContainerName
+	if name == "" {
+		name = task.Name
+	}
+	if name == "" {
+		name = shared.TruncName(task.ContainerID, 12)
+	}
+	return name
+}
+
+func (ui *UI) showUnavailableSwarmAction(task dockertypes.SwarmTask) {
+	if task.ContainerID == "" {
+		ui.ShowError(errors.New("this task has no container"))
+		return
+	}
+	node := task.NodeName
+	if node == "" {
+		node = task.NodeID
+	}
+	ui.ShowError(
+		fmt.Errorf(
+			"container actions require a configured Docker endpoint for node %s (%s)",
+			node,
+			task.NodeID,
+		),
+	)
+}
+
 func swarmLifecycleAction(key rune) string {
 	switch key {
 	case 's':
@@ -100,7 +115,11 @@ func (ui *UI) runSwarmTaskLifecycle(
 	target func(context.Context) (*docker.Client, error), onRefresh func(),
 ) {
 	executor := handlers.NewOperationExecutor(ui)
-	message := fmt.Sprintf("%s container %s? The service's desired replica count stays the same. Swarm may replace this task.", action, name)
+	message := fmt.Sprintf(
+		"%s container %s? The service's desired replica count stays the same. Swarm may replace this task.",
+		action,
+		name,
+	)
 	executor.ExecuteWithConfirmation(message, func() error {
 		ctx, cancel := context.WithTimeout(executor.Context(), 30*time.Second)
 		defer cancel()
@@ -122,18 +141,23 @@ func (ui *UI) runSwarmTaskLifecycle(
 	}, onRefresh)
 }
 
-func (ui *UI) openSwarmTaskContainerAction(id, name string, key rune, target func(context.Context) (*docker.Client, error)) {
+func (ui *UI) openSwarmTaskContainerAction(
+	id, name string,
+	key rune,
+	target func(context.Context) (*docker.Client, error),
+) {
 	switch key {
 	case 'i':
-		handlers.NewActionHandlers(ui).HandleInspectAction("container", id, func(ctx context.Context, id string) (map[string]any, error) {
-			ctx, cancel := context.WithTimeout(ui.ReadContext(), 15*time.Second)
-			defer cancel()
-			engine, err := target(ctx)
-			if err != nil {
-				return nil, err
-			}
-			return engine.InspectContainer(ctx, id)
-		})
+		handlers.NewActionHandlers(ui).
+			HandleInspectAction("container", id, func(ctx context.Context, id string) (map[string]any, error) {
+				ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+				defer cancel()
+				engine, err := target(ctx)
+				if err != nil {
+					return nil, err
+				}
+				return engine.InspectContainer(ctx, id)
+			})
 	case 'm':
 		ui.showContainerStats(name, func(ctx context.Context) (containerapi.StatsResponse, error) {
 			engine, err := target(ctx)

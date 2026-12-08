@@ -103,8 +103,8 @@ func TestSwarmTaskContainerActionsIntegration(t *testing.T) {
 	require.NoError(t, err)
 
 	dashboard := dashboardApp.GetUI()
-	terminal := dashboard.GetApp().(*tview.Application)
-	pages := dashboard.GetPages().(*tview.Pages)
+	terminal := requireComponent[*tview.Application](t, dashboard.GetApp())
+	pages := requireComponent[*tview.Pages](t, dashboard.GetPages())
 	screen := tcell.NewSimulationScreen("")
 	terminal.SetScreen(screen)
 	screen.SetSize(180, 46)

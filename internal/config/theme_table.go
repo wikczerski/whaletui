@@ -2,14 +2,14 @@ package config
 
 // ColumnConfig defines configuration for a single table column
 type ColumnConfig struct {
-	Alignment    string `json:"alignment,omitempty" yaml:"alignment,omitempty"`
-	DisplayName  string `json:"display_name,omitempty" yaml:"display_name,omitempty"`
-	Limit        int    `json:"limit,omitempty" yaml:"limit,omitempty"`
-	Width        int    `json:"width,omitempty" yaml:"width,omitempty"`
+	Alignment    string `json:"alignment,omitempty"     yaml:"alignment,omitempty"`
+	DisplayName  string `json:"display_name,omitempty"  yaml:"display_name,omitempty"`
+	Limit        int    `json:"limit,omitempty"         yaml:"limit,omitempty"`
+	Width        int    `json:"width,omitempty"         yaml:"width,omitempty"`
 	WidthPercent int    `json:"width_percent,omitempty" yaml:"width_percent,omitempty"`
-	MinWidth     int    `json:"min_width,omitempty" yaml:"min_width,omitempty"`
-	MaxWidth     int    `json:"max_width,omitempty" yaml:"max_width,omitempty"`
-	Visible      bool   `json:"visible,omitempty" yaml:"visible,omitempty"`
+	MinWidth     int    `json:"min_width,omitempty"     yaml:"min_width,omitempty"`
+	MaxWidth     int    `json:"max_width,omitempty"     yaml:"max_width,omitempty"`
+	Visible      bool   `json:"visible,omitempty"       yaml:"visible,omitempty"`
 }
 
 // MergeWith merges this ColumnConfig with another, copying non-zero/empty values

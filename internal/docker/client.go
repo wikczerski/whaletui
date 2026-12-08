@@ -175,7 +175,10 @@ func (c *Client) ListContainers(ctx context.Context, all bool) ([]Container, err
 }
 
 // GetContainerStats gets container stats
-func (c *Client) GetContainerStats(ctx context.Context, id string) (container.StatsResponse, error) {
+func (c *Client) GetContainerStats(
+	ctx context.Context,
+	id string,
+) (container.StatsResponse, error) {
 	if c.Container == nil {
 		return container.StatsResponse{}, fmt.Errorf("container service not initialized")
 	}

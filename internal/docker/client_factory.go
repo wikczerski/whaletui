@@ -59,35 +59,25 @@ func newSDKClients(opts []client.Opt, registryAuth bool) (sdkClients, error) {
 func buildClientOptions(cfg *config.Config) ([]client.Opt, bool, error) {
 	var opts []client.Opt
 	var tlsFromEnv bool
-
+	host := cfg.DockerHost
 	if cfg.RemoteHost != "" {
-		// Check if this is an SSH connection
-		if strings.HasPrefix(cfg.RemoteHost, "ssh://") {
-			// For SSH connections, we'll handle this specially
-			// The Docker client will handle ssh:// URLs natively
-			opts = append(opts, client.WithHost(cfg.RemoteHost), client.WithTimeout(30*time.Second))
-		} else {
-			dockerHost, err := formatRemoteHost(cfg.RemoteHost)
-			if err != nil {
-				return nil, false, fmt.Errorf("invalid remote host format: %w", err)
-			}
-			if strings.HasPrefix(dockerHost, "tcp://") {
-				opts = append(opts, client.WithTLSClientConfigFromEnv())
-				tlsFromEnv = true
-			}
-			opts = append(opts, client.WithHost(dockerHost), client.WithTimeout(30*time.Second))
+		formatted, err := formatRemoteHost(cfg.RemoteHost)
+		if err != nil {
+			return nil, false, fmt.Errorf("invalid remote host format: %w", err)
 		}
-	} else if os.Getenv("DOCKER_HOST") != "" {
+		host = formatted
+	}
+	switch {
+	case cfg.RemoteHost == "" && os.Getenv("DOCKER_HOST") != "":
 		opts = append(opts, client.FromEnv)
 		tlsFromEnv = true
-	} else if cfg.DockerHost != "" {
-		if strings.HasPrefix(cfg.DockerHost, "tcp://") {
+	case host != "":
+		tlsFromEnv = strings.HasPrefix(host, "tcp://")
+		if tlsFromEnv {
 			opts = append(opts, client.WithTLSClientConfigFromEnv())
-			tlsFromEnv = true
 		}
-		opts = append(opts, client.WithHost(cfg.DockerHost))
+		opts = append(opts, client.WithHost(host))
 	}
-
 	opts = append(opts, client.WithTimeout(10*time.Second))
 
 	verifiedTLS := tlsFromEnv &&

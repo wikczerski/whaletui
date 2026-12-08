@@ -128,7 +128,7 @@ func TestSwarmIntegration(t *testing.T) {
 
 	t.Run("dashboard service logs and scaling", func(t *testing.T) {
 		dashboard := application.GetUI()
-		terminal := dashboard.GetApp().(*tview.Application)
+		terminal := requireComponent[*tview.Application](t, dashboard.GetApp())
 		screen := tcell.NewSimulationScreen("")
 		terminal.SetScreen(screen)
 		screen.SetSize(160, 42)
@@ -158,7 +158,7 @@ func TestSwarmIntegration(t *testing.T) {
 			mode := service.Service.Spec.Mode.Replicated
 			return err == nil && mode != nil && mode.Replicas != nil && *mode.Replicas == 1
 		}, 8*time.Second, 30*time.Millisecond)
-		pages := dashboard.GetPages().(*tview.Pages)
+		pages := requireComponent[*tview.Pages](t, dashboard.GetPages())
 		require.Eventually(t, func() bool {
 			return dashboardPageName(terminal, pages) == "main"
 		}, 5*time.Second, 30*time.Millisecond)

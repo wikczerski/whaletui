@@ -12,7 +12,12 @@ import (
 )
 
 var dockerWorkflowHelp = [][]string{
-	{"Container", "create container --publish 8080:80 --env MODE=prod --mount type=volume,source=data,target=/data --network app --restart unless-stopped --memory 256m --cpus 0.5 web nginx"},
+	{
+		"Container",
+		"create container --publish 8080:80 --env MODE=prod " +
+			"--mount type=volume,source=data,target=/data --network app " +
+			"--restart unless-stopped --memory 256m --cpus 0.5 web nginx",
+	},
 	{"Container logs", "container logs --follow --since 30m --tail 200 CONTAINER"},
 	{"Compose projects", "compose"},
 	{"Compose services", "compose -p PROJECT -f compose.yaml services"},
@@ -51,20 +56,34 @@ var dockerWorkflowHelp = [][]string{
 }
 
 func (page *workflowPage) showWorkflowHelp() {
-	page.showTable([]string{"Workflow", "Example command"}, dockerWorkflowHelp, "Enter  Edit command   Esc  Close",
-		func(row int) { page.editCommand(dockerWorkflowHelp[row][1]) }, nil)
+	page.showTable(
+		[]string{"Workflow", "Example command"},
+		dockerWorkflowHelp,
+		"Enter  Edit command   Esc  Close",
+		func(row int) { page.editCommand(dockerWorkflowHelp[row][1]) },
+		nil,
+	)
 }
 
 func (page *workflowPage) showWorkflowTable(workflow handlers.Workflow, data, declared string) {
 	switch workflow.View {
 	case "contexts":
-		rows := make([][]string, 0)
-		for _, name := range strings.Fields(data) {
+		names := strings.Fields(data)
+		rows := make([][]string, 0, len(names))
+		for _, name := range names {
 			rows = append(rows, []string{name})
 		}
-		page.showTable([]string{"Context"}, rows, "Enter  Switch context   Esc  Close", func(row int) {
-			page.open(handlers.Workflow{Title: "Switching Docker context", Context: rows[row][0]})
-		}, nil)
+		page.showTable(
+			[]string{"Context"},
+			rows,
+			"Enter  Switch context   Esc  Close",
+			func(row int) {
+				page.open(
+					handlers.Workflow{Title: "Switching Docker context", Context: rows[row][0]},
+				)
+			},
+			nil,
+		)
 	case "compose-projects":
 		page.showComposeProjects(data)
 	case "compose-services":
@@ -112,7 +131,11 @@ type composeServiceRow struct {
 	Status  string
 }
 
-func (page *workflowPage) showComposeServices(workflow handlers.Workflow, data string, declared []string) {
+func (page *workflowPage) showComposeServices(
+	workflow handlers.Workflow,
+	data string,
+	declared []string,
+) {
 	services, err := decodeWorkflowRows[composeServiceRow](data)
 	if err != nil {
 		page.finish("Read Compose services: " + err.Error())
@@ -129,12 +152,22 @@ func (page *workflowPage) showComposeServices(workflow handlers.Workflow, data s
 	}
 	rows := make([][]string, 0, len(services))
 	for _, service := range services {
-		rows = append(rows, []string{service.Service, service.Name, service.Image, service.State, service.Status})
+		rows = append(
+			rows,
+			[]string{service.Service, service.Name, service.Image, service.State, service.Status},
+		)
 	}
 	page.showTable([]string{"Service", "Container", "Image", "State", "Status"}, rows,
 		"Enter  Service logs   l  Project logs   s  Scale service   Esc  Close",
 		func(row int) {
-			page.openCompose(workflow.Compose, "logs", "--follow", "--tail", "100", services[row].Service)
+			page.openCompose(
+				workflow.Compose,
+				"logs",
+				"--follow",
+				"--tail",
+				"100",
+				services[row].Service,
+			)
 		},
 		func(row int, key rune) {
 			switch key {
@@ -157,7 +190,8 @@ func (page *workflowPage) composeKey(options []string, service string, key rune)
 	case 'l':
 		page.openCompose(options, "logs", "--follow", "--tail", "100")
 	case 's':
-		command := []string{"compose"}
+		command := make([]string, 1, len(options)+3)
+		command[0] = "compose"
 		for _, option := range options {
 			command = append(command, quoteWorkflowArg(option))
 		}
@@ -192,14 +226,24 @@ func (page *workflowPage) editCommand(command string) {
 	page.ui.commandHandler.EnterWithText(command)
 }
 
-func (page *workflowPage) showTable(headers []string, rows [][]string, footer string, selected func(int), key func(int, rune)) {
+func (page *workflowPage) showTable(
+	headers []string,
+	rows [][]string,
+	footer string,
+	selected func(int),
+	key func(int, rune),
+) {
 	if len(rows) == 0 {
 		page.finish("No results.")
 		return
 	}
 	table := tview.NewTable().SetFixed(1, 0).SetSelectable(true, false)
 	for col, header := range headers {
-		table.SetCell(0, col, tview.NewTableCell(header).SetSelectable(false).SetAttributes(tcell.AttrBold))
+		table.SetCell(
+			0,
+			col,
+			tview.NewTableCell(header).SetSelectable(false).SetAttributes(tcell.AttrBold),
+		)
 	}
 	for row, columns := range rows {
 		for col, value := range columns {
@@ -215,7 +259,8 @@ func (page *workflowPage) showTable(headers []string, rows [][]string, footer st
 	}
 	if key != nil {
 		table.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
-			if row, _ := table.GetSelection(); row > 0 && row <= len(rows) && event.Key() == tcell.KeyRune {
+			if row, _ := table.GetSelection(); row > 0 && row <= len(rows) &&
+				event.Key() == tcell.KeyRune {
 				key(row-1, event.Rune())
 			}
 			return event

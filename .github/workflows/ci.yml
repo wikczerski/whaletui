@@ -127,8 +127,10 @@ jobs:
       - name: Download Go modules
         run: go mod download
 
-      - name: Install gofumpt
-        run: go install mvdan.cc/gofumpt@latest
+      - name: Install Go formatters
+        run: |
+          go install mvdan.cc/gofumpt@v0.12.0
+          go install golang.org/x/tools/cmd/goimports@v0.53.0
 
       - name: Check formatting with gofumpt
         run: |

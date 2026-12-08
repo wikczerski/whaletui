@@ -74,11 +74,11 @@ func TestDashboardWorkflowsIntegration(t *testing.T) {
 	output, err = run(ctx, "volume", "create", volumeName)
 	require.NoError(t, err, output)
 
-	terminal := application.ui.GetApp().(*tview.Application)
+	terminal := requireComponent[*tview.Application](t, application.ui.GetApp())
 	screen := tcell.NewSimulationScreen("")
 	terminal.SetScreen(screen)
 	screen.SetSize(160, 42)
-	pages := application.ui.GetPages().(*tview.Pages)
+	pages := requireComponent[*tview.Pages](t, application.ui.GetPages())
 	type result struct {
 		next *App
 		err  error
@@ -107,7 +107,18 @@ func TestDashboardWorkflowsIntegration(t *testing.T) {
 	waitForText("Docker workflows")
 	closePage()
 
-	typeDashboardCommand(terminal, fmt.Sprintf(`:create container --publish 127.0.0.1::80 --env 'MESSAGE=a b' --mount type=volume,source=%s,target=/data --network %s --restart on-failure:2 --memory 32m --cpus 0.5 %s alpine:3.22 sh -c 'echo log-fixture; echo archive-fixture >/data/data.txt; exec sleep 120'`, volumeName, networkName, name))
+	typeDashboardCommand(
+		terminal,
+		fmt.Sprintf(
+			`:create container --publish 127.0.0.1::80 --env 'MESSAGE=a b' --mount `+
+				`type=volume,source=%s,target=/data --network %s --restart on-failure:2 `+
+				`--memory 32m --cpus 0.5 %s alpine:3.22 sh -c 'echo log-fixture; echo `+
+				`archive-fixture >/data/data.txt; exec sleep 120'`,
+			volumeName,
+			networkName,
+			name,
+		),
+	)
 	waitForText("Latest output")
 	fixture, err := engine.ContainerInspect(ctx, name, client.ContainerInspectOptions{})
 	require.NoError(t, err)
@@ -147,7 +158,10 @@ func TestDashboardWorkflowsIntegration(t *testing.T) {
 	press(tcell.KeyEnter)
 	waitForText("compose-fixture")
 	closePage()
-	typeDashboardCommand(terminal, ":compose -p "+project+" -f '"+composeFile+"' logs --follow --since 5m")
+	typeDashboardCommand(
+		terminal,
+		":compose -p "+project+" -f '"+composeFile+"' logs --follow --since 5m",
+	)
 	waitForText("compose-fixture")
 	waitForText("worker-fixture")
 	closePage()
@@ -192,7 +206,10 @@ func TestDashboardWorkflowsIntegration(t *testing.T) {
 }
 
 func testDashboardImageWorkflow(
-	t *testing.T, ctx context.Context, run func(context.Context, ...string) (string, error), name, directory string,
+	t *testing.T,
+	ctx context.Context,
+	run func(context.Context, ...string) (string, error),
+	name, directory string,
 ) {
 	t.Helper()
 	source, tagged := name+":source", name+":tagged"
@@ -204,8 +221,14 @@ func testDashboardImageWorkflow(
 		}
 	}()
 	dockerfile := filepath.Join(directory, "Dockerfile")
-	require.NoError(t, os.WriteFile(dockerfile, []byte("FROM scratch\nCOPY fixture.txt /fixture.txt\n"), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(directory, "fixture.txt"), []byte("whaletui"), 0o600))
+	require.NoError(
+		t,
+		os.WriteFile(dockerfile, []byte("FROM scratch\nCOPY fixture.txt /fixture.txt\n"), 0o600),
+	)
+	require.NoError(
+		t,
+		os.WriteFile(filepath.Join(directory, "fixture.txt"), []byte("whaletui"), 0o600),
+	)
 	output, err := run(ctx, "image", "build", "--no-cache", "-t", source, directory)
 	require.NoError(t, err, output)
 	output, err = run(ctx, "image", "history", "--no-trunc", source)
@@ -223,19 +246,54 @@ func testDashboardImageWorkflow(
 	require.Contains(t, output, tagged)
 }
 
-func testDashboardVolumeArchive(t *testing.T, ctx context.Context, app *App, volumeName, directory string) {
+func testDashboardVolumeArchive(
+	t *testing.T,
+	ctx context.Context,
+	app *App,
+	volumeName, directory string,
+) {
 	t.Helper()
 	archive := filepath.Join(directory, "volume.tar")
 	var output bytes.Buffer
-	require.NoError(t, app.docker.RunVolumeWorkflow(ctx, "browse", volumeName, "", &output), output.String())
+	require.NoError(
+		t,
+		app.docker.RunVolumeWorkflow(ctx, "browse", volumeName, "", &output),
+		output.String(),
+	)
 	require.Contains(t, output.String(), "data.txt")
-	require.NoError(t, app.docker.RunVolumeWorkflow(ctx, "backup", volumeName, archive, &output), output.String())
+	require.NoError(
+		t,
+		app.docker.RunVolumeWorkflow(ctx, "backup", volumeName, archive, &output),
+		output.String(),
+	)
 	require.FileExists(t, archive)
-	require.ErrorContains(t, app.docker.RunVolumeWorkflow(ctx, "backup", volumeName, archive, io.Discard), "already exists")
-	work := []string{"run", "--rm", "--mount", "type=volume,source=" + volumeName + ",target=/data", "alpine:3.22"}
-	require.NoError(t, app.docker.RunWorkflow(ctx, append(work, "rm", "/data/data.txt"), nil, &output, &output), output.String())
-	require.NoError(t, app.docker.RunVolumeWorkflow(ctx, "restore", volumeName, archive, &output), output.String())
+	require.ErrorContains(
+		t,
+		app.docker.RunVolumeWorkflow(ctx, "backup", volumeName, archive, io.Discard),
+		"already exists",
+	)
+	work := []string{
+		"run",
+		"--rm",
+		"--mount",
+		"type=volume,source=" + volumeName + ",target=/data",
+		"alpine:3.22",
+	}
+	require.NoError(
+		t,
+		app.docker.RunWorkflow(ctx, append(work, "rm", "/data/data.txt"), nil, &output, &output),
+		output.String(),
+	)
+	require.NoError(
+		t,
+		app.docker.RunVolumeWorkflow(ctx, "restore", volumeName, archive, &output),
+		output.String(),
+	)
 	output.Reset()
-	require.NoError(t, app.docker.RunWorkflow(ctx, append(work, "cat", "/data/data.txt"), nil, &output, &output), output.String())
+	require.NoError(
+		t,
+		app.docker.RunWorkflow(ctx, append(work, "cat", "/data/data.txt"), nil, &output, &output),
+		output.String(),
+	)
 	require.Equal(t, "archive-fixture\n", output.String())
 }

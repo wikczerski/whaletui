@@ -168,7 +168,8 @@ func (ui *UI) handleNormalModeKeyBindings(event *tcell.EventKey) *tcell.EventKey
 func (ui *UI) handleGlobalRuneKeyBindings(event *tcell.EventKey) *tcell.EventKey {
 	ui.log.Info("Global rune key handler called", "key", string(event.Rune()))
 
-	if ui.handleQuitKey(event) || ui.handleCommandModeKey(event) || ui.handleResourceShortcut(event.Rune()) {
+	if ui.handleQuitKey(event) || ui.handleCommandModeKey(event) ||
+		ui.handleResourceShortcut(event.Rune()) {
 		return nil
 	}
 
